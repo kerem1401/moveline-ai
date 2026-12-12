@@ -1,0 +1,40 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment files and credentials (keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+ngrok.yml
+
+# SQLite databases and the Flask instance folder
+instance/
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python caches and tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json
