@@ -1,0 +1,93 @@
+{# Reusable interface pieces. Status always pairs color with text and shape. #}
+
+{% macro icon(name, cls="icon") -%}
+<svg class="{{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if name == "overview" -%}
+  <rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="4.5" rx="1.5"/>
+  <rect x="13.5" y="11.5" width="7" height="8.5" rx="1.5"/><rect x="3.5" y="14" width="7" height="6" rx="1.5"/>
+{%- elif name == "reservations" -%}
+  <path d="M9 4.5h6a1 1 0 0 1 1 1V7H8V5.5a1 1 0 0 1 1-1Z"/><path d="M16 5.5h2a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1h2"/>
+  <path d="M8.5 12h7M8.5 16h4.5"/>
+{%- elif name == "schedule" -%}
+  <path d="M2.5 6.5h11v9.5h-11z"/><path d="M13.5 9.5h4l3.5 3.5v3h-7.5"/><circle cx="6.5" cy="17.5" r="1.75"/><circle cx="17" cy="17.5" r="1.75"/>
+{%- elif name == "escalations" -%}
+  <path d="M5.5 21V4"/><path d="M5.5 4.5h11.5l-2.25 4.25L17 13H5.5"/>
+{%- elif name == "activity" -%}
+  <path d="M3 12h4l2.5-6.5 5 13L17 12h4"/>
+{%- elif name == "refresh" -%}
+  <path d="M19.5 11a7.5 7.5 0 1 0-2.2 5.3"/><path d="M19.5 4.5V11H13"/>
+{%- elif name == "search" -%}
+  <circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>
+{%- elif name == "urgent" -%}
+  <path d="M12 4 2.8 19.5h18.4Z"/><path d="M12 10v4.5M12 17.2v.1"/>
+{%- elif name == "close" -%}
+  <path d="M6 6l12 12M18 6 6 18"/>
+{%- elif name == "chevron-left" -%}
+  <path d="m14.5 6-6 6 6 6"/>
+{%- elif name == "chevron-right" -%}
+  <path d="m9.5 6 6 6-6 6"/>
+{%- elif name == "box" -%}
+  <path d="M4 8.2 12 4l8 4.2v8.6L12 21l-8-4.2Z"/><path d="m4 8.2 8 4.2 8-4.2M12 12.4V21"/>
+{%- elif name == "check" -%}
+  <path d="m5 12.5 4.5 4.5L19 7.5"/>
+{%- elif name == "lock" -%}
+  <rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro status_badge(status) -%}
+<span class="badge badge--{{ status }}"><span class="badge__mark" aria-hidden="true"></span>{{ status | humanize }}</span>
+{%- endmacro %}
+
+{% macro priority_badge(priority) -%}
+{%- if priority == "urgent" -%}
+<span class="prio prio--urgent">{{ icon("urgent", "icon icon--xs") }}Urgent</span>
+{%- else -%}
+<span class="prio prio--{{ priority }}">{{ priority | humanize }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro eligibility(e) -%}
+{%- if e.eligible -%}
+<span class="elig elig--yes">{{ icon("check", "icon icon--xs") }}Can reschedule</span>
+{%- else -%}
+<span class="elig elig--no" title="{{ e.reason }}">{{ icon("lock", "icon icon--xs") }}{{ "Inside cutoff" if e.reason_code == "change_window_closed" else "Locked" }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro source_tag(label, actor) -%}
+<span class="source source--{{ actor }}">{{ label }}</span>
+{%- endmacro %}
+
+{# The load-board cell: one bay per unit of capacity, filled when occupied. #}
+{% macro bays(cell, compact=False) -%}
+{%- if cell is none -%}
+<div class="slot slot--none"><span class="slot__text">No window</span></div>
+{%- else -%}
+{%- set state_text = {"available": cell.remaining ~ " of " ~ cell.capacity ~ " open",
+                      "full": "Full",
+                      "too_soon": "Inside 24h cutoff",
+                      "past": "Past",
+                      "unavailable": "Unavailable"}[cell.state] -%}
+<div class="slot slot--{{ cell.state }}" data-key="slot-{{ cell.slot_id }}" data-rev="{{ cell.booked }}-{{ cell.state }}"
+     aria-label="{{ cell.label }}: {{ cell.booked }} of {{ cell.capacity }} booked, {{ state_text }}">
+  <div class="bays" aria-hidden="true">
+    {%- for i in range(cell.capacity) -%}<span class="bay{% if i < cell.booked %} bay--filled{% endif %}"></span>{%- endfor -%}
+    {%- if cell.capacity == 0 %}<span class="bay bay--blocked"></span>{% endif -%}
+  </div>
+  <span class="slot__text">{{ state_text }}</span>
+  {%- if not compact and cell.bookings %}
+  <span class="slot__ids">{% for b in cell.bookings %}<a href="{{ url_for('dash.reservations', selected=b) }}">{{ b }}</a>{% endfor %}</span>
+  {%- endif %}
+</div>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro empty(title, text) -%}
+<div class="empty">
+  <p class="empty__title">{{ title }}</p>
+  <p class="empty__text">{{ text }}</p>
+</div>
+{%- endmacro %}

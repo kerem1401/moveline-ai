@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, status_badge, priority_badge, bays, source_tag, empty %}
+{% block title %}Overview{% endblock %}
+{% block heading %}Overview{% endblock %}
+{% block description %}What needs attention today, and what changed recently.{% endblock %}
+
+{% block content %}
+<section class="metrics" aria-label="Key figures">
+  {% set m = metrics %}
+  <a class="metric" href="{{ url_for('dash.reservations') }}">
+    <span class="metric__label">Reservations</span>
+    <span class="metric__value">{{ m.total_reservations }}</span>
+    <span class="metric__def">All bookings on file, any status</span>
+  </a>
+  <a class="metric" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">
+    <span class="metric__label">Upcoming pickups</span>
+    <span class="metric__value">{{ m.upcoming_confirmed }}</span>
+    <span class="metric__def">Confirmed, pickup window still ahead</span>
+  </a>
+  <a class="metric" href="{{ url_for('dash.escalations') }}">
+    <span class="metric__label">Open escalations</span>
+    <span class="metric__value">{{ m.open_escalations }}</span>
+    <span class="metric__def">Recorded, awaiting staff review</span>
+  </a>
+  <a class="metric{% if m.urgent_open_escalations %} metric--alert{% endif %}" href="{{ url_for('dash.escalations', priority='urgent') }}">
+    <span class="metric__label">Urgent</span>
+    <span class="metric__value">{% if m.urgent_open_escalations %}{{ icon("urgent", "icon icon--md") }}{% endif %}{{ m.urgent_open_escalations }}</span>
+    <span class="metric__def">Open escalations marked urgent</span>
+  </a>
+  <a class="metric" href="{{ url_for('dash.activity', source='integration_api') }}">
+    <span class="metric__label">Reschedules</span>
+    <span class="metric__value">{{ m.reschedules_7d }}</span>
+    <span class="metric__def">Pickups moved in the last 7 days</span>
+  </a>
+</section>
+
+<section class="panel">
+  <header class="panel__head">
+    <h2>Next 7 days</h2>
+    <a class="link" href="{{ url_for('dash.schedule') }}">Open pickup schedule</a>
+  </header>
+  {% with compact=True %}{% include "_board.html" %}{% endwith %}
+</section>
+
+<div class="cols">
+  <div class="cols__main">
+    <section class="panel">
+      <header class="panel__head">
+        <h2>Needs attention</h2>
+        <a class="link" href="{{ url_for('dash.escalations') }}">All escalations</a>
+      </header>
+      {% if attention %}
+      <ul class="queue">
+        {% for e in attention %}
+        <li class="queue__item{% if e.priority == 'urgent' %} is-urgent{% endif %}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
+          <div class="queue__top">
+            {{ priority_badge(e.priority) }}
+            <span class="queue__ref">{{ e.reference }}</span>
+            <a class="queue__booking" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a>
+            <span class="queue__when" title="{{ e.created_at | when }}">{{ e.created_at | ago }}</span>
+          </div>
+          <p class="queue__reason">{{ e.reason_label }} <span class="muted">for {{ e.customer_name }}</span></p>
+          <p class="queue__summary">{{ e.summary }}</p>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty("Nothing waiting for review", "Escalations recorded by Alex through the integration API will appear here.") }}
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <header class="panel__head">
+        <h2>Next confirmed pickups</h2>
+        <a class="link" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">All reservations</a>
+      </header>
+      {% if upcoming %}
+      <table class="table table--compact">
+        <thead><tr><th scope="col">Booking</th><th scope="col">Customer</th><th scope="col">Pickup</th><th scope="col">Window</th></tr></thead>
+        <tbody>
+        {% for r in upcoming %}
+          <tr data-key="up-{{ r.booking_id }}" data-rev="{{ r.date }}{{ r.window }}">
+            <td><a class="id" href="{{ url_for('dash.reservations', selected=r.booking_id) }}">{{ r.booking_id }}</a></td>
+            <td>{{ r.customer_name }}</td>
+            <td class="num">{{ r.date_label }}</td>
+            <td class="num">{{ r.window }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty("No upcoming pickups", "There are no confirmed reservations with a pickup still ahead.") }}
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel cols__side">
+    <header class="panel__head">
+      <h2>Recent changes</h2>
+      <a class="link" href="{{ url_for('dash.activity') }}">Activity log</a>
+    </header>
+    {% if activity %}
+    <ol class="feed">
+      {% for a in activity %}
+      <li class="feed__item feed__item--{{ a.kind }}" data-key="act-{{ a.id }}" data-rev="{{ a.id }}">
+        <span class="feed__dot" aria-hidden="true"></span>
+        <div>
+          <p class="feed__title">{{ a.title }}</p>
+          <p class="feed__body">{{ a.body }}</p>
+          <p class="feed__meta"><time datetime="{{ a.occurred_at }}" title="{{ a.occurred_at | when }}">{{ a.occurred_at | ago }}</time>{{ source_tag(a.source_label, a.actor) }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    {{ empty("No changes yet", "Reschedules and escalations made through the integration API show up here within seconds. Demo seed records are listed in the activity log.") }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

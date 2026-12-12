@@ -5,11 +5,11 @@
 ```mermaid
 flowchart LR
     C[Customer] -->|voice or web chat| A[Bland AI V2 agent: Alex]
-    A -->|HTTPS webhook + X-Moveline-Token| N[ngrok tunnel<br/>Phase 2]
+    A -->|HTTPS webhook + X-Moveline-Token| N[ngrok tunnel<br/>Phase 3]
     N -->|localhost:5050| API[Integration API<br/>Flask + waitress<br/>/api/* only]
     API --> S[Service layer<br/>reservations.py, escalations.py]
     S --> DB[(SQLite<br/>instance/moveline.db<br/>WAL mode)]
-    O[Operations staff] -->|browser, localhost only| D[Dashboard app<br/>Phase 2, 127.0.0.1:5051]
+    O[Operations staff] -->|browser, localhost only| D[Dashboard app<br/>Flask + waitress<br/>127.0.0.1:5051, read-only]
     D --> S
 ```
 
@@ -32,6 +32,31 @@ The API and the dashboard are two separate Flask apps (two processes and two por
 
    Any error rolls everything back.
 5. Expected failures raise `ServiceError` and become JSON errors. Unexpected ones are logged server-side and return a generic 500.
+
+## Dashboard data flow
+
+1. **Server rendering.** The browser requests a page such as `/reservations?q=maya&selected=ML-1001`. `routes.py` calls `dashboard/queries.py` on a read-only connection (`PRAGMA query_only`), and Jinja renders the HTML. Eligibility and slot status come from the same `reschedule_eligibility()` and `slot_state()` functions the API enforces, so the two can't disagree.
+2. **Refresh.** Every 15 seconds, `static/dashboard.js` refetches the current URL. It parses the HTML and replaces only the `[data-live]` regions. Elements carry `data-key` and `data-rev` (for example, a reservation's `updated_at`). Any key whose revision changed, or that is new, gets a short highlight.
+3. **Interaction state.** Filters and the selected reservation live in the URL, so they survive refreshes, reloads and shared links. The toolbar sits outside the swapped regions, which keeps typing and focus intact.
+4. **What the dashboard never handles.** It never receives the API token: its factory replaces `api_token` with `None`. It never calls the API, and it never writes to the database.
+
+```mermaid
+sequenceDiagram
+    participant Bland as Bland agent (or curl)
+    participant API as Integration API :5050
+    participant DB as SQLite (WAL)
+    participant Dash as Dashboard :5051
+    participant Browser as Staff browser
+    Bland->>API: POST /reschedule (X-Moveline-Token)
+    API->>DB: BEGIN IMMEDIATE, recheck, UPDATE, activity_log, COMMIT
+    API-->>Bland: 200 changed: true
+    loop every 15 s
+      Browser->>Dash: GET current URL
+      Dash->>DB: read-only SELECTs
+      Dash-->>Browser: HTML
+      Browser->>Browser: swap [data-live], highlight changed rows
+    end
+```
 
 ## Database relationships
 

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="empty">
+    <p class="empty__title">{{ title }}</p>
+    <p class="empty__text">{{ message }}</p>
+    <p><a class="link" href="{{ url_for('dash.overview') }}">Go to the overview</a></p>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}Pickup schedule{% endblock %}
+{% block heading %}Pickup schedule{% endblock %}
+{% block description %}Crew capacity per pickup window. Each bay is one booking spot.{% endblock %}
+
+{% block toolbar %}
+<nav class="toolbar" aria-label="Date range">
+  <a class="btn btn--quiet" href="{{ url_for('dash.schedule', start=prev_start) }}">{{ icon("chevron-left", "icon icon--sm") }}<span>Previous week</span></a>
+  <span class="range">{{ board.start.strftime("%b") }} {{ board.start.day }} to {{ board.end.strftime("%b") }} {{ board.end.day }}, {{ board.end.year }}</span>
+  <a class="btn btn--quiet" href="{{ url_for('dash.schedule', start=next_start) }}"><span>Next week</span>{{ icon("chevron-right", "icon icon--sm") }}</a>
+  {% if not is_current %}<a class="link toolbar__clear" href="{{ url_for('dash.schedule') }}">Back to today</a>{% endif %}
+</nav>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  {% with compact=False %}{% include "_board.html" %}{% endwith %}
+</section>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_ui.html" import source_tag, empty %}
+{% block title %}Activity log{% endblock %}
+{% block heading %}Activity log{% endblock %}
+{% block description %}Every recorded change, newest first, with where it came from.{% endblock %}
+
+{% block toolbar %}
+<div class="toolbar">
+  <nav class="tabs" aria-label="Source">
+    <a class="tabs__tab{% if not source %} is-active{% endif %}" href="{{ url_for('dash.activity') }}"{% if not source %} aria-current="page"{% endif %}>All sources</a>
+    {% for key, label in sources.items() %}
+    <a class="tabs__tab{% if source == key %} is-active{% endif %}" href="{{ url_for('dash.activity', source=key) }}"{% if source == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="panel panel--flush">
+  {% if rows %}
+  <table class="table log">
+    <thead><tr><th scope="col">When</th><th scope="col">Change</th><th scope="col">Booking</th><th scope="col">Source</th></tr></thead>
+    <tbody>
+    {% for a in rows %}
+      <tr class="log__row log__row--{{ a.kind }}" data-key="log-{{ a.id }}" data-rev="{{ a.id }}">
+        <td class="num log__when"><time datetime="{{ a.occurred_at }}">{{ a.occurred_at | when }}</time><span class="muted">{{ a.occurred_at | ago }}</span></td>
+        <td><p class="log__title">{{ a.title }}</p>{% if a.body %}<p class="log__body">{{ a.body }}</p>{% endif %}</td>
+        <td>{% if a.booking_id %}<a class="id" href="{{ url_for('dash.reservations', selected=a.booking_id) }}">{{ a.booking_id }}</a>{% endif %}</td>
+        <td>{{ source_tag(a.source_label, a.actor) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  {{ empty("No activity for this source", "Changes made through the integration API are recorded here as they happen.") }}
+  {% endif %}
+</section>
+{% endblock %}

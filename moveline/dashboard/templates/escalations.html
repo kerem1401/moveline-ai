@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, status_badge, priority_badge, source_tag, empty %}
+{% block title %}Escalations{% endblock %}
+{% block heading %}Escalations{% endblock %}
+{% block description %}Requests recorded for staff review. Recording one does not notify anyone.{% endblock %}
+
+{% block toolbar %}
+<div class="toolbar">
+  <nav class="tabs" aria-label="Escalation status">
+    {% for key, label in [("open", "Open"), ("resolved", "Resolved"), ("all", "All")] %}
+    <a class="tabs__tab{% if status == key %} is-active{% endif %}" href="{{ url_for('dash.escalations', status=key, priority=priority or None) }}"
+       {% if status == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <nav class="tabs tabs--light" aria-label="Priority">
+    {% for key, label in [("", "Any priority"), ("urgent", "Urgent"), ("high", "High"), ("normal", "Normal"), ("low", "Low")] %}
+    <a class="tabs__tab{% if priority == key %} is-active{% endif %}" href="{{ url_for('dash.escalations', status=status, priority=key or None) }}"
+       {% if priority == key %}aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="panel panel--flush">
+  {% if rows %}
+  <ul class="esc-list">
+    {% for e in rows %}
+    {% set is_open = e.status in ("open", "in_review") %}
+    <li class="esc{% if e.priority == 'urgent' and is_open %} is-urgent{% endif %}{% if not is_open %} is-closed{% endif %}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
+      <div class="esc__meta">
+        {{ priority_badge(e.priority) }}
+        <span class="esc__ref">{{ e.reference }}</span>
+      </div>
+      <div class="esc__main">
+        <p class="esc__title">{{ e.reason_label }}
+          <span class="muted">for</span> <a class="id" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a>
+          <span class="muted">{{ e.customer_name }}</span></p>
+        <p class="esc__summary">{{ e.summary }}</p>
+      </div>
+      <div class="esc__side">
+        {{ status_badge(e.status) }}
+        {% if e.status == "open" %}<span class="esc__hint">Awaiting review</span>{% endif %}
+        <span class="esc__when"><time datetime="{{ e.created_at }}">{{ e.created_at | when }}</time></span>
+        {{ source_tag(e.source_label, e.source) }}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  {{ empty("No escalations here", "When Alex records an escalation through the integration API, it appears in the Open tab.") }}
+  {% endif %}
+</section>
+{% endblock %}

@@ -63,7 +63,7 @@ def _pickup_dict(row, settings: Settings) -> dict:
     }
 
 
-def _eligibility(row, now: datetime, settings: Settings) -> dict:
+def reschedule_eligibility(row, now: datetime, settings: Settings) -> dict:
     """Can this reservation be rescheduled right now? Returns a dict for the agent."""
     if row["status"] != "confirmed":
         return {
@@ -95,7 +95,7 @@ def _reservation_dict(conn, row, now, settings) -> dict:
         "status": row["status"],
         "service_type": row["service_type"],
         "pickup": _pickup_dict(row, settings),
-        "reschedule": _eligibility(row, now, settings),
+        "reschedule": reschedule_eligibility(row, now, settings),
         "has_open_escalation": open_escalations > 0,
     }
 
@@ -106,7 +106,7 @@ def lookup_reservation(conn, raw_booking_id, settings: Settings) -> dict:
     return _reservation_dict(conn, row, settings.now(), settings)
 
 
-def _booked_count(conn, slot_id: int) -> int:
+def booked_count(conn, slot_id: int) -> int:
     placeholders = ",".join("?" * len(CAPACITY_STATUSES))
     return conn.execute(
         f"SELECT COUNT(*) FROM reservations WHERE pickup_slot_id = ? AND status IN ({placeholders})",
@@ -114,7 +114,7 @@ def _booked_count(conn, slot_id: int) -> int:
     ).fetchone()[0]
 
 
-def _slot_state(slot, booked: int, now: datetime, settings: Settings) -> str:
+def slot_state(slot, booked: int, now: datetime, settings: Settings) -> str:
     start = local_datetime(slot["slot_date"], slot["start_time"], settings.tz)
     if start <= now:
         return "past"
@@ -144,8 +144,8 @@ def check_availability(conn, raw_date, settings: Settings) -> dict:
 
     result = []
     for slot in slots:
-        booked = _booked_count(conn, slot["id"])
-        state = _slot_state(slot, booked, now, settings)
+        booked = booked_count(conn, slot["id"])
+        state = slot_state(slot, booked, now, settings)
         result.append({
             **_pickup_dict(slot, settings),
             "status": state,
@@ -221,11 +221,11 @@ def reschedule_reservation(conn, raw_booking_id, body, settings: Settings, actor
                 "reservation": _reservation_dict(conn, reservation, now, settings),
             }
 
-        eligibility = _eligibility(reservation, now, settings)
+        eligibility = reschedule_eligibility(reservation, now, settings)
         if not eligibility["eligible"]:
             raise ServiceError(eligibility["reason_code"], eligibility["reason"], 409)
 
-        state = _slot_state(target, _booked_count(conn, target["id"]), now, settings)
+        state = slot_state(target, booked_count(conn, target["id"]), now, settings)
         if state == "past":
             raise ServiceError("slot_in_past", "That pickup window has already started or passed.", 422)
         if state == "too_soon":

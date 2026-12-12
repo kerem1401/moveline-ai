@@ -1,0 +1,69 @@
+{% from "_ui.html" import icon %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} | MoveLine Operations</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+</head>
+<body data-page="{{ page }}" data-tz="{{ business_tz }}">
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <nav class="side" aria-label="Primary">
+    <a class="brand" href="{{ url_for('dash.overview') }}">
+      <span class="brand__mark">{{ icon("box", "icon") }}</span>
+      <span class="brand__name">MoveLine<span class="brand__sub">Operations</span></span>
+    </a>
+    {% set nav = [("overview", "Overview", url_for('dash.overview')),
+                  ("reservations", "Reservations", url_for('dash.reservations')),
+                  ("schedule", "Pickup schedule", url_for('dash.schedule')),
+                  ("escalations", "Escalations", url_for('dash.escalations')),
+                  ("activity", "Activity log", url_for('dash.activity'))] %}
+    <ul class="nav">
+      {% for key, label, href in nav %}
+      <li><a class="nav__link{% if page == key %} is-active{% endif %}" href="{{ href }}"{% if page == key %} aria-current="page"{% endif %}>
+        {{ icon(key) }}<span>{{ label }}</span>
+        {% if key == "escalations" %}<span class="nav__count" id="nav-esc-count" data-live{% if not nav_open_escalations %} hidden{% endif %}
+              aria-label="{{ nav_open_escalations }} open">{{ nav_open_escalations }}</span>{% endif %}
+      </a></li>
+      {% endfor %}
+    </ul>
+    <div class="side__foot">
+      <p><strong>Fictional demo data.</strong> Local only on 127.0.0.1. Times shown in {{ business_tz.replace("_", " ") }}.</p>
+    </div>
+  </nav>
+
+  <div class="main-col">
+    <header class="top">
+      <div class="top__titles">
+        <h1>{% block heading %}{% endblock %}</h1>
+        <p class="top__desc">{% block description %}{% endblock %}</p>
+      </div>
+      <div class="refresh" data-refresh>
+        <span class="refresh__status" role="status" aria-live="polite" data-refresh-status>
+          Updated {{ rendered_at | clock }}
+        </span>
+        <label class="toggle">
+          <input type="checkbox" data-auto-refresh checked>
+          <span>Auto-refresh</span>
+        </label>
+        <button type="button" class="btn btn--quiet" data-refresh-now>
+          {{ icon("refresh", "icon icon--sm") }}<span>Refresh</span>
+        </button>
+      </div>
+    </header>
+
+    {% block toolbar %}{% endblock %}
+
+    <main id="main" tabindex="-1">
+      <div id="live-main" data-live>
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

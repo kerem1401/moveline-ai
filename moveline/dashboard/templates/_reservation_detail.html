@@ -1,0 +1,58 @@
+{% from "_ui.html" import icon, status_badge, priority_badge, eligibility, source_tag %}
+<div class="detail__head">
+  <p class="detail__id">{{ r.booking_id }}</p>
+  <h2 class="detail__name">{{ r.customer_name }}</h2>
+  <div class="detail__badges">{{ status_badge(r.status) }} {{ eligibility(r.eligibility) }}</div>
+</div>
+
+<div class="pickup-card" data-key="pickup-{{ r.booking_id }}" data-rev="{{ r.rev }}">
+  <span class="pickup-card__icon">{{ icon("schedule", "icon") }}</span>
+  <div>
+    <p class="pickup-card__label">Scheduled pickup</p>
+    <p class="pickup-card__when">{{ r.pickup_label }}</p>
+    {% if not r.eligibility.eligible %}<p class="pickup-card__note">{{ r.eligibility.reason }}</p>{% endif %}
+  </div>
+</div>
+
+<dl class="facts">
+  <div><dt>Service</dt><dd>{{ r.service_label }}</dd></div>
+  <div><dt>Items</dt><dd class="num">{{ r.item_count }}</dd></div>
+  <div><dt>Address</dt><dd>{{ r.address or "Not recorded" }}</dd></div>
+  <div><dt>Last updated</dt><dd>{{ r.updated_at | when }}</dd></div>
+  <div class="facts__wide"><dt>Contact</dt><dd>{{ r.phone }}, {{ r.email }}</dd></div>
+  {% if r.notes %}<div class="facts__wide"><dt>Internal note</dt><dd>{{ r.notes }}</dd></div>{% endif %}
+</dl>
+
+<h3 class="detail__section">Escalations</h3>
+{% if r.escalations %}
+<ul class="mini-list">
+  {% for e in r.escalations %}
+  <li class="{% if e.priority == 'urgent' and e.status in ('open', 'in_review') %}is-urgent{% endif %}" data-key="desc-{{ e.reference }}" data-rev="{{ e.rev }}">
+    <div class="mini-list__top">{{ priority_badge(e.priority) }}<span class="queue__ref">{{ e.reference }}</span>{{ status_badge(e.status) }}</div>
+    <p class="mini-list__title">{{ e.reason_label }}</p>
+    <p class="mini-list__body">{{ e.summary }}</p>
+    <p class="feed__meta">{{ e.created_at | when }}{{ source_tag(e.source_label, e.source) }}</p>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted small">No escalations for this reservation.</p>
+{% endif %}
+
+<h3 class="detail__section">History</h3>
+{% if r.activity %}
+<ol class="feed feed--tight">
+  {% for a in r.activity %}
+  <li class="feed__item feed__item--{{ a.kind }}" data-key="dact-{{ a.id }}" data-rev="{{ a.id }}">
+    <span class="feed__dot" aria-hidden="true"></span>
+    <div>
+      <p class="feed__title">{{ a.title }}</p>
+      {% if a.body %}<p class="feed__body">{{ a.body }}</p>{% endif %}
+      <p class="feed__meta"><time datetime="{{ a.occurred_at }}">{{ a.occurred_at | when }}</time>{{ source_tag(a.source_label, a.actor) }}</p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p class="muted small">No recorded activity.</p>
+{% endif %}

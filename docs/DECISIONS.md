@@ -35,6 +35,37 @@ A running record for interview preparation. Each entry covers what was chosen an
    - Each test gets a temporary database file and a frozen clock (today at 12:00 New York time), so time-of-day can't make tests flaky.
    - The clock is injected via `Settings.now`.
 
+## Phase 1 findings (verified)
+
+- **Concurrency.** A test starts 4 threads with separate SQLite connections, all racing for the last spot in a capacity-1 window. It ends with exactly 1 success and 3 `slot_full` every time (5 out of 5 repeated runs). A second test confirms capacity is rechecked at update time: availability said "open", another booking took the spot, and the later reschedule was correctly refused.
+- **Duplicate handling.**
+  - Repeating a reschedule returns `changed: false` with no second log entry.
+  - Repeating an escalation returns the existing reference with `duplicate: true`.
+  - A partial unique index blocks a second open escalation even if application code were bypassed.
+- **Backend authority.** The agent never decides eligibility. Lookups return `reschedule.eligible` and a `reason_code`, and writes recheck everything.
+- **Authentication.**
+  - The token is compared in constant time.
+  - The app refuses to start without a token of 32 or more characters.
+  - A live server check found zero occurrences of the token or customer data in the server log.
+- **Isolated tests.** Every test builds its own temporary database and uses a frozen clock. The demo database is never touched. A real bug the suite caught during development: a test counted a cancelled booking toward capacity. The application was correct; the assertion was wrong.
+
+## Phase 2 dashboard decisions
+
+14. **A separate process with a read-only connection.** The dashboard runs its own Flask app on 127.0.0.1:5051. Its connections set `PRAGMA query_only = ON`, so SQLite itself rejects writes. The factory strips `api_token` from its settings. The launcher refuses non-loopback hosts because there is no login.
+15. **Shared rules, not copied rules.** Eligibility and slot status in the dashboard call the same `reschedule_eligibility()` and `slot_state()` functions the API enforces. A test compares the dashboard board against `/api/availability` for the same date.
+16. **Server rendering plus a fragment swap, instead of a JSON API with client templates.** One rendering path (Jinja) means one source of truth for markup. Refresh refetches the current URL and swaps `[data-live]` regions. Filters and the selection live in the URL, so they survive refreshes. Without JavaScript, the pages still work, as plain forms and links.
+17. **Honest wording and status.**
+   - "Open" escalations are described as "awaiting staff review". Recording one notifies no one.
+   - The activity source reads "Integration API", not "Bland", because the API can't tell whether Bland or curl made the call.
+   - There's no "Bland connected" indicator, because nothing verifies that.
+   - A test checks that pages never claim staff were notified.
+18. **Visual identity.**
+   - Harbor navy chrome, a cool canvas, white surfaces.
+   - Teal means confirmed or "came through the API". Signal orange is reserved for urgent.
+   - The one expressive element is the **load board**: each pickup window drawn as truck bays, filled when booked, with caution-tape hatching when full and dashed when closed to changes. Status never depends on color alone (shape, text and pattern too).
+   - The only motion is a short highlight on rows that changed during a refresh, and it respects reduced-motion settings.
+19. **Metric definitions are shown in the interface.** Each metric has a one-line definition under it (also documented in the README), so there are no unexplained numbers.
+
 ## Limitations and known gaps
 
 - **A booking ID is not identity verification.** Anyone who knows or guesses `ML-1001` can view and reschedule it. A real system would verify a second factor (phone match, email OTP) before showing data or making changes.
@@ -48,3 +79,8 @@ A running record for interview preparation. Each entry covers what was chosen an
 - **Strict time format.** `start_time` must be 24-hour `HH:MM`. "1 PM" is rejected with `invalid_time`. The agent prompt will need to convert, or the parser will need extending.
 - **Seed day offsets drift.** After a few days, "upcoming" demo pickups become past. Run `reset-dev-db --yes` before a demo.
 - **Escalations are open-ended.** No notification is sent. Staff will see them in the Phase 2 dashboard.
+- **The dashboard has no login.** It's protected only by binding to 127.0.0.1. A real deployment would need SSO and role-based access before exposing it anywhere.
+- **Read-only dashboard.** Staff can't resolve or update escalations in the interface yet. Status changes need SQL or a future feature, which would write `activity_log` rows with `actor = "dashboard"`.
+- **Refresh polls every 15 seconds** rather than pushing updates. That's fine for one operator. Server-sent events would be the next step at scale.
+- **Reservation search filters in Python** after a single query. That's fine for hundreds of rows. A large dataset would need SQL filtering and pagination.
+- **Visual verification** was done with headless Chrome screenshots at 1440px and 1024px. Screen-reader and keyboard walkthroughs still need a manual pass.
