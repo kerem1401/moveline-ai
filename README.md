@@ -6,7 +6,7 @@ A fictional moving and storage company's AI support system. A Bland AI V2 agent 
 
 | Service | Command | Address | Reachable from |
 |---|---|---|---|
-| Integration API | `python run_api.py` | http://127.0.0.1:5050/api/... | This Mac (later also ngrok) |
+| Integration API | `python run_api.py` | http://127.0.0.1:5050/api/... | This Mac, plus ngrok while the tunnel runs |
 | Operations dashboard | `python run_dashboard.py` | http://127.0.0.1:5051 | This Mac only, never tunneled |
 
 Both services share the SQLite file `instance/moveline.db`.
@@ -14,6 +14,8 @@ Both services share the SQLite file `instance/moveline.db`.
 - **API contract:** [docs/API.md](docs/API.md)
 - **Diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Decisions and limitations:** [docs/DECISIONS.md](docs/DECISIONS.md)
+- **Bland tool setup:** [docs/BLAND_TOOLS.md](docs/BLAND_TOOLS.md)
+- **Study guide (terms, troubleshooting, test log, restart steps):** [docs/STUDY_GUIDE.md](docs/STUDY_GUIDE.md)
 - **Roadmap:** [PROJECT_PLAN.md](PROJECT_PLAN.md)
 
 ## Setup (once)

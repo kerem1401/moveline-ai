@@ -12,7 +12,7 @@ Fictional moving and storage support system: a Bland AI V2 agent ("Alex") calls 
 - `moveline/api/`: integration API factory. Registers `/api/*` only. Run by `run_api.py` on 127.0.0.1:5050.
 - `moveline/dashboard/`: dashboard factory, `queries.py` (read-only), `routes.py`, `templates/`, `static/`. Run by `run_dashboard.py` on 127.0.0.1:5051.
 - `manage.py`: init-db / seed / reset-dev-db.
-- `docs/`: API.md, ARCHITECTURE.md, DECISIONS.md
+- `docs/`: API.md, ARCHITECTURE.md, DECISIONS.md, BLAND_TOOLS.md (tool config + live results), STUDY_GUIDE.md (terms, troubleshooting, test log, restart steps)
 
 ## Rules
 - Business rules live in `moveline/reservations.py` and `moveline/escalations.py`. The dashboard reuses `reschedule_eligibility()` and `slot_state()` and never re-implements them.

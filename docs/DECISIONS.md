@@ -66,16 +66,34 @@ A running record for interview preparation. Each entry covers what was chosen an
    - The only motion is a short highlight on rows that changed during a refresh, and it respects reduced-motion settings.
 19. **Metric definitions are shown in the interface.** Each metric has a one-line definition under it (also documented in the README), so there are no unexplained numbers.
 
+## Phase 3 Bland integration decisions
+
+20. **Tunnel only the API port.** ngrok forwards to 5050 only. The dashboard has no login, so it stays on loopback. A public check confirmed that dashboard paths return the API's JSON 404 even with a valid token (decision 2, verified live).
+21. **A static ngrok domain.** The free static dev domain keeps the same URL across restarts. The Bland tool URLs never need re-editing.
+22. **The token lives in a Bland secret, not in tool config.** The tools reference `moveline_api_token` through Bland's API Key auth preset with a custom header name. The value exists only in `.env` and in Bland's secret store.
+23. **Reschedule by `date` + `start_time`, not `slot_id`.** Bland templates variables into a JSON body as text. Both fields are strings, so they survive quoting. A templated `"{{slot_id}}"` would arrive as a string, and the API expects an integer.
+24. **One retry is safe for every tool.** GETs are read-only, a repeated reschedule returns `changed: false`, and a repeated escalation returns `duplicate: true`. Idempotency (decision 4) is what makes `max_retries: 1` safe.
+25. **Keep the HTTP status contract for now and test before changing it.** Changing 404/409/422 to 200 + `ok: false` would weaken the API for non-Bland clients. The change is only worth making if the `ML-9999` test shows Bland hides error bodies from the agent.
+
+## Phase 3 findings (verified 2026-12-12)
+
+- **Public checks through ngrok:** five checks, all passed.
+  - Health returned 200 with only `{"ok":true,"status":"ok"}`.
+  - A missing token, a wrong token, and availability without a token all returned 401.
+  - The authenticated `ML-1001` lookup returned 200.
+  - All 9 dashboard paths returned JSON 404.
+  - The token appeared in 0 of 19 saved response headers and bodies.
+- **Bland builder:** `lookup_reservation` with `ML-1001` returned 200 in 450 ms. Response data sits under `$.data.rest_api_get_data`.
+- **Troubleshooting:** the first builder test returned 500 because no test input was entered. The fix was to enter `ML-1001` as the test value.
+- **A known exposure point:** ngrok's local inspector (127.0.0.1:4040) records request headers, including the token. It's local only, but don't screen-share it.
+
 ## Limitations and known gaps
 
 - **A booking ID is not identity verification.** Anyone who knows or guesses `ML-1001` can view and reschedule it. A real system would verify a second factor (phone match, email OTP) before showing data or making changes.
 - **One shared static token.** There's no per-client key, rotation or rate limiting. If the token leaks, it has to be replaced manually in `.env` and in Bland.
 - **SQLite is single-writer.** That's fine for a demo. A multi-instance deployment would need Postgres or MariaDB with row-level locking.
-- **Not yet verified against Bland:**
-  - Whether Bland V2 webhook tools pass non-2xx response bodies to the agent. If they don't, we may need to return 200 with `ok: false` for business rejections.
-  - How Bland templates path parameters (`{booking_id}`) into URLs.
-
-  Both get checked against the Bland docs in Phase 2.
+- **Not yet verified against Bland:** whether Bland V2 webhook tools pass non-2xx response bodies (404, 409, 422) to the agent. If they don't, business rejections may need to return 200 with `ok: false`. The `ML-9999` test settles this. Path parameters are now verified: `{{booking_id}}` in the URL works.
+- **A public URL while the tunnel runs.** Anyone who finds the ngrok URL can reach `/api/health`. Every other route needs the token. Stop ngrok when you're not testing.
 - **Strict time format.** `start_time` must be 24-hour `HH:MM`. "1 PM" is rejected with `invalid_time`. The agent prompt will need to convert, or the parser will need extending.
 - **Seed day offsets drift.** After a few days, "upcoming" demo pickups become past. Run `reset-dev-db --yes` before a demo.
 - **Escalations are open-ended.** No notification is sent. Staff will see them in the Phase 2 dashboard.

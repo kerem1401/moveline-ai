@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     C[Customer] -->|voice or web chat| A[Bland AI V2 agent: Alex]
-    A -->|HTTPS webhook + X-Moveline-Token| N[ngrok tunnel<br/>Phase 3]
+    A -->|HTTPS webhook + X-Moveline-Token| N[ngrok tunnel<br/>YOUR-STATIC-DOMAIN.ngrok-free.dev]
     N -->|localhost:5050| API[Integration API<br/>Flask + waitress<br/>/api/* only]
     API --> S[Service layer<br/>reservations.py, escalations.py]
     S --> DB[(SQLite<br/>instance/moveline.db<br/>WAL mode)]
@@ -14,6 +14,16 @@ flowchart LR
 ```
 
 The API and the dashboard are two separate Flask apps (two processes and two ports) that share one database and one service layer. ngrok forwards only to port 5050, so dashboard routes are unreachable from outside. `tests/test_health_auth_isolation.py` checks that the API registers nothing outside `/api/`.
+
+## Bland tool call path (verified for lookup_reservation)
+
+1. Alex decides to call `lookup_reservation` and fills the `booking_id` input from the conversation.
+2. Bland builds `GET https://YOUR-STATIC-DOMAIN.ngrok-free.dev/api/reservations/ML-1001`. It adds `X-Moveline-Token` from the `moveline_api_token` secret.
+3. ngrok's edge terminates HTTPS and forwards the request to `127.0.0.1:5050` on this Mac.
+4. The API checks the token, runs the lookup, and returns JSON.
+5. Bland wraps the reply: the body goes under `$.data.rest_api_get_data` and the status under `$.data.rest_api_get_status`. Only mapped output fields reach Alex.
+
+The full round trip took 450 ms in the builder test.
 
 ## Request flow: reschedule
 
