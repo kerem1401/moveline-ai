@@ -1,54 +1,71 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, status_badge, priority_badge, source_tag, empty %}
+{% from "_ui.html" import icon, status_badge, priority_badge, source_tag, empty, eligibility, summary_block %}
 {% block title %}Escalations{% endblock %}
 {% block heading %}Escalations{% endblock %}
-{% block description %}Requests recorded for staff review. Recording one does not notify anyone.{% endblock %}
+{% block description %}Requests recorded for staff review. Recording one does not alert anyone or guarantee an outcome.{% endblock %}
 
 {% block toolbar %}
 <div class="toolbar">
   <nav class="tabs" aria-label="Escalation status">
-    {% for key, label in [("open", "Open"), ("resolved", "Resolved"), ("all", "All")] %}
+    {% for key, label, n in [("open", "Open", counts.open), ("resolved", "Resolved", counts.resolved), ("all", "All", counts.total)] %}
     <a class="tabs__tab{% if status == key %} is-active{% endif %}" href="{{ url_for('dash.escalations', status=key, priority=priority or None) }}"
-       {% if status == key %}aria-current="page"{% endif %}>{{ label }}</a>
+       {% if status == key %}aria-current="page"{% endif %}>{{ label }} <span class="tabs__n" id="esc-n-{{ key }}" data-live>{{ n }}</span></a>
     {% endfor %}
   </nav>
-  <nav class="tabs tabs--light" aria-label="Priority">
+  <nav class="chips" aria-label="Priority">
     {% for key, label in [("", "Any priority"), ("urgent", "Urgent"), ("high", "High"), ("normal", "Normal"), ("low", "Low")] %}
-    <a class="tabs__tab{% if priority == key %} is-active{% endif %}" href="{{ url_for('dash.escalations', status=status, priority=key or None) }}"
+    <a class="chip{% if priority == key %} is-active{% endif %}" href="{{ url_for('dash.escalations', status=status, priority=key or None) }}"
        {% if priority == key %}aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+  <p class="toolbar__meta" id="esc-meta" data-live>
+    <span><strong>{{ counts.urgent }}</strong> urgent</span>
+    <span><strong>{{ counts.in_review }}</strong> in review</span>
+    <span>Oldest open <strong>{{ (counts.oldest_open | ago) if counts.oldest_open else "none" }}</strong></span>
+  </p>
 </div>
 {% endblock %}
 
 {% block content %}
-<section class="panel panel--flush">
-  {% if rows %}
-  <ul class="esc-list">
-    {% for e in rows %}
-    {% set is_open = e.status in ("open", "in_review") %}
-    <li class="esc{% if e.priority == 'urgent' and is_open %} is-urgent{% endif %}{% if not is_open %} is-closed{% endif %}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
-      <div class="esc__meta">
+{% if rows %}
+<p class="queue-note">{{ icon("sparkle", "icon icon--xs") }}<span><strong>AI-generated summaries are kept exactly as recorded</strong> and can be wrong. The booking on file beside each one is read live from the database and is authoritative.</span></p>
+<ol class="tickets" aria-label="Review queue">
+  {% for e in rows %}
+  <li class="ticket{% if e.priority == 'urgent' and e.is_open %} is-urgent{% endif %}{% if not e.is_open %} is-closed{% endif %} ticket--{{ e.priority }}"
+      id="{{ e.reference }}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
+    <header class="ticket__head">
+      <div class="ticket__headl">
         {{ priority_badge(e.priority) }}
-        <span class="esc__ref">{{ e.reference }}</span>
+        <span class="ref">{{ e.reference }}</span>
+        <h2 class="ticket__title">{{ e.reason_label }}</h2>
       </div>
-      <div class="esc__main">
-        <p class="esc__title">{{ e.reason_label }}
-          <span class="muted">for</span> <a class="id" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a>
-          <span class="muted">{{ e.customer_name }}</span></p>
-        <p class="esc__summary">{{ e.summary }}</p>
+      <div class="ticket__headr">
+        {% if e.status == "open" %}<span class="pill pill--waiting">{{ icon("clock", "icon icon--xs") }}Awaiting review</span>{% else %}{{ status_badge(e.status) }}{% endif %}
       </div>
-      <div class="esc__side">
-        {{ status_badge(e.status) }}
-        {% if e.status == "open" %}<span class="esc__hint">Awaiting review</span>{% endif %}
-        <span class="esc__when"><time datetime="{{ e.created_at }}">{{ e.created_at | when }}</time></span>
-        {{ source_tag(e.source_label, e.source) }}
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  {{ empty("No escalations here", "When Alex records an escalation through the integration API, it appears in the Open tab.") }}
-  {% endif %}
+    </header>
+    <div class="ticket__grid">
+      {{ summary_block(e) }}
+      <section class="record" aria-label="Booking on file for {{ e.booking_id }}">
+        <p class="record__label">{{ icon("record", "icon icon--xs") }}Booking on file <span class="record__live">live</span></p>
+        <dl class="record__list">
+          <div><dt>Booking</dt><dd><a class="id" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a> <span class="record__name">{{ e.customer_name }}</span></dd></div>
+          <div><dt>Pickup</dt><dd><span><strong>{{ e.pickup_date_label }}</strong>, {{ e.pickup_window }}</span><span class="record__rel">{{ e.pickup_starts_in }}</span></dd></div>
+          <div><dt>Status</dt><dd>{{ status_badge(e.reservation_status) }}</dd></div>
+          <div><dt>Rescheduling</dt><dd>{{ eligibility(e.eligibility) }}</dd></div>
+        </dl>
+      </section>
+    </div>
+    <footer class="ticket__foot">
+      <span>Recorded <time datetime="{{ e.created_at }}" title="{{ e.created_at | when }}">{{ e.created_at | when }}</time></span>
+      <span class="ticket__age">{{ e.created_at | ago }}</span>
+      <span class="ticket__src">via {{ source_tag(e.source_label, e.source) }}</span>
+    </footer>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<section class="card">
+{{ empty("No escalations here", "When Alex records an escalation through the integration API, it appears in the Open tab.", "check") }}
 </section>
+{% endif %}
 {% endblock %}

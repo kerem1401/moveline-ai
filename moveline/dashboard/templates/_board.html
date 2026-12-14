@@ -1,35 +1,33 @@
-{% from "_ui.html" import bays %}
-{# Load board: dates down, pickup windows across. Expects `board` and optional `compact`. #}
-{% if board.windows %}
-<div class="board-wrap">
-<table class="board{% if compact %} board--compact{% endif %}">
-  <caption class="sr-only">Pickup capacity by date and window</caption>
-  <thead>
-    <tr>
-      <th scope="col" class="board__day-h">Date</th>
-      {% for w in board.windows %}<th scope="col">{{ w.label }}</th>{% endfor %}
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in board.rows %}
-    <tr class="{% if row.is_today %}is-today{% endif %}">
-      <th scope="row" class="board__day">
-        <span class="board__wd">{{ row.weekday }}</span> <span class="board__date">{{ row.day_label }}</span>
-        {% if row.is_today %}<span class="today-tag">Today</span>{% endif %}
-      </th>
-      {% for cell in row.cells %}<td>{{ bays(cell, compact=compact) }}</td>{% endfor %}
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-</div>
-<ul class="legend" aria-label="Legend">
-  <li><span class="legend__sw legend__sw--open"></span>Open bay</li>
-  <li><span class="legend__sw legend__sw--filled"></span>Booked</li>
-  <li><span class="legend__sw legend__sw--full"></span>Fully booked</li>
-  <li><span class="legend__sw legend__sw--closed"></span>Inside 24h cutoff or past, closed to changes</li>
-</ul>
-{% else %}
-<div class="empty"><p class="empty__title">No pickup windows in this range</p>
-<p class="empty__text">Run <code>python manage.py seed</code> to publish demo windows.</p></div>
-{% endif %}
+{% from "_ui.html" import bays, meter, empty, icon %}
+{# Load board: dates down, pickup windows across. Expects `board` and `capacity` (queries.capacity_summary). #}
+<section class="card card--flush board-card">
+  {% if board.windows %}
+  <div class="board-wrap" id="board-scroll" data-keep-scroll tabindex="0" aria-label="Pickup board, scrollable">
+  <table class="board">
+    <caption class="sr-only">Pickup capacity by date and window</caption>
+    <thead>
+      <tr>
+        <th scope="col" class="board__corner">Date</th>
+        {% for w in board.windows %}<th scope="col"><span class="board__win">{{ w.label.split(" to ")[0] }}</span><span class="board__winend">to {{ w.label.split(" to ")[1] }}</span></th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in board.rows %}
+      {% set d = capacity.days[loop.index0] %}
+      <tr class="{% if row.is_today %}is-today{% endif %}{% if row.weekday in ('Sat', 'Sun') %} is-weekend{% endif %}">
+        <th scope="row" class="board__day">
+          <span class="board__date"><span class="board__wd">{{ row.weekday }}</span><span class="board__dn">{{ row.day_label }}</span>{% if row.is_today %}<span class="today-tag">Today</span>{% endif %}</span>
+          {% if d.capacity %}
+          <span class="board__load">{{ meter(d.pct_booked, d.booked ~ " of " ~ d.capacity ~ " spots booked", "sm") }}<span class="num">{{ d.booked }}/{{ d.capacity }}</span></span>
+          {% endif %}
+        </th>
+        {% for cell in row.cells %}<td>{{ bays(cell) }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  {{ empty("No pickup windows in this range", "Run python manage.py seed to publish demo windows.", "calendar") }}
+  {% endif %}
+</section>

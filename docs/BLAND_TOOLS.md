@@ -1,5 +1,7 @@
 # Bland V2 tool configuration (Phase 3)
 
+**Status (2026-12-13):** all four tools are configured and attached to Alex, according to your manual tests. The settings below were the starting configuration. The exact field mappings and prompt wording live in the Bland builder, not in this repository.
+
 These are the settings for configuring MoveLine's four webhook tools by hand in the Bland builder. They're based on the implemented API (`docs/API.md`) and Bland's docs as read on 2026-12-12 ([Tools guide](https://docs.bland.ai/agents/tools), [Create Tool API](https://docs.bland.ai/api-v2/post/tools)).
 
 Labels used below:
@@ -22,7 +24,7 @@ Labels used below:
 | Retries | `max_retries: 1`. Safe for all four tools: GETs are read-only, a repeated reschedule returns `changed: false`, and a repeated escalation returns `duplicate: true`. | [Doc] field exists; trigger conditions undocumented |
 | Output fields | Check every field the agent needs. Only checked fields reach the agent, and checking one makes the tool wait for the response. | [Doc] |
 
-## Live results so far (2026-12-12)
+## Live results, 2026-12-12 (builder tests)
 
 | What | Result | Status |
 |---|---|---|
@@ -32,17 +34,35 @@ Labels used below:
 | Response wrapper | Our JSON arrived under `$.data.rest_api_get_data`. | Verified |
 | `lookup_reservation` with `ML-1001` | HTTP 200 in 450 ms, measured end to end by Bland, including the ngrok hop. Returned Maya, `confirmed`, Thursday, December 17, 10:00 AM to 12:00 PM, `reschedule.eligible: true`, `has_open_escalation: false`. | Verified |
 | First test attempt, no test input | Bland showed HTTP 500. **Cause:** no `booking_id` test value had been entered. **Likely source:** Bland, not our API. An empty or unfilled ID would get a 404 or 400 from our API, and our API returns 500 only for unexpected server errors. The API terminal log would confirm this. | Explained, source unconfirmed |
-| Output field mappings | Not configured yet | Next (step 3.7.6) |
-| `ML-9999` (non-2xx behavior) | Not tested yet | Next |
-| Other three tools | Not configured yet | Pending |
+| Output field mappings | Not configured on 12-12; configured on 12-13 (see below) | Done |
 
-### Biggest open question: non-2xx responses
+## Live results, 2026-12-13 (development chat and phone)
 
-Bland documents that a failed call returns only `ok` and `message`. It does not document whether a 404, 409 or 422 counts as failure, or whether our JSON body reaches the agent.
+**Reported** means a manual test you ran; the repository has no transcript or recording. **Database** means the record is in `instance/moveline.db`, read by Claude through a read-only snapshot.
 
-**First live test:** look up `ML-9999` (expected 404). Then check whether `error_code` is populated.
-- **If it is,** keep the current contract.
-- **If it isn't,** the agent can't tell `slot_full` from `reservation_not_found`. The fix is to return expected business outcomes as HTTP 200 with `ok: false` and the same `error.code`. That's an API contract change, so it needs your approval before I make it.
+| Capability | Result | Evidence |
+|---|---|---|
+| Alex configured for MoveLine support, with an indexed knowledge base and a working Search sources tool | Working | Reported |
+| `lookup_reservation`, `check_availability`, `reschedule_reservation`, `create_escalation` attached | Working | Reported |
+| Authenticated HTTPS through ngrok to the local API | Working | Reported. The database writes below also needed a valid token. |
+| Live lookup and invalid booking handling | Working | Reported. How the 404 reached Alex (the response body, or only a failure flag) wasn't recorded. |
+| Availability leaves out fully booked windows | Working | Reported |
+| Reschedule after explicit customer confirmation | Working | Reported. Database: ML-1001 rescheduled twice by `integration_api` on 2026-12-13. |
+| 24-hour cutoff handling | Working | Reported |
+| Urgent escalations created | Working | Database: ESC-00002 (ML-1003), ESC-00003 (ML-1001), ESC-00004 (ML-1008), all `urgent_departure` / `urgent` |
+| Duplicate escalation prevention | Working | Reported. Duplicates return 200 `duplicate: true` and write nothing, so the database has no trace of an attempt. |
+| Changes visible in the dashboard and activity history | Working | Reported. Database rows confirm the records exist. |
+| Free inbound Bland phone number | Provisioned | Reported |
+| Callback test and direct inbound phone call | Working | Reported |
+| External tester calling the agent | In progress | Reported |
+
+**Observed problems**
+- **Notification wording.** Alex has sometimes implied that operations staff were notified or are aware of an escalation. Added prompt instructions improved this, but reliability still needs validating over more calls. The API's `note` field says the opposite ("No staff member has reviewed it yet"), so this is a prompt-adherence issue, not a data issue.
+- **Summary accuracy.** Agent-written summaries can mix up the current and requested pickup windows. Database example: ESC-00003 (ML-1001) says the scheduled window is "Monday, December 14th from 8:00 AM to 10:00 AM", but the booking on file when it was recorded was Tuesday, December 15, 10:00 AM to 12:00 PM. It also says automated rescheduling was unavailable because of the cutoff, while that booking was still outside the 24-hour cutoff. The redesigned escalation queue shows the booking on file next to each summary so staff can catch this.
+
+### Open question: non-2xx responses
+
+Bland documents that a failed call returns only `ok` and `message`. Invalid booking handling works in practice (reported). The repository doesn't record whether Alex saw our `error.code` or only a generic failure. If error-specific responses (for example `slot_full` vs `slot_not_found`) ever turn out unreliable, the fallback is to return business outcomes as HTTP 200 with `ok: false`. That's an API contract change and needs approval first.
 
 ---
 
@@ -159,7 +179,7 @@ Bland documents that a failed call returns only `ok` and `message`. It does not 
 
 ---
 
-## Live test checklist (after the tunnel is up)
+## Live test checklist (original plan, kept for reference)
 
 1. In the builder, test `lookup_reservation` with `ML-1001`. This confirms URL templating, the auth header and the response prefix.
 2. Test it with `ML-9999`. This answers the non-2xx question.

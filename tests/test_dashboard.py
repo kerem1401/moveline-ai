@@ -42,7 +42,7 @@ def test_pages_render(dash, path):
     res = dash.get(path)
     assert res.status_code == 200
     html = res.get_data(as_text=True)
-    assert 'id="live-main"' in html and "dashboard.js" in html
+    assert 'id="live-main"' in html and "moveline.js" in html
 
 
 def test_unknown_page_and_booking_return_404(dash):
@@ -217,7 +217,7 @@ def test_activity_sources(client, auth, conn, settings, dash):
 
 def test_no_token_in_dashboard_responses(dash, dash_app):
     assert dash_app.config["MOVELINE_SETTINGS"].api_token is None
-    for path in PAGES + ["/static/dashboard.js", "/static/dashboard.css", "/nope"]:
+    for path in PAGES + ["/static/v3/moveline.js", "/static/v3/moveline.css", "/nope"]:
         body = dash.get(path).get_data(as_text=True)
         assert TEST_TOKEN not in body, path
         assert "X-Moveline-Token" not in body, path
@@ -234,7 +234,7 @@ def test_api_still_has_no_dashboard_routes(settings, seeded_db):
     api = create_api_app(settings)
     rules = [r.rule for r in api.url_map.iter_rules()]
     assert all(rule.startswith("/api/") for rule in rules)
-    for path in ("/", "/reservations", "/schedule", "/escalations", "/activity", "/static/dashboard.css"):
+    for path in ("/", "/reservations", "/schedule", "/escalations", "/activity", "/static/v3/moveline.css"):
         assert api.test_client().get(path).status_code == 404
 
 
@@ -249,4 +249,191 @@ def test_dashboard_does_not_write(dash, conn):
     before = conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
     for path in PAGES:
         dash.get(path)
+    assert conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0] == before
+
+
+# ------------------------------------------------- redesign: derived data
+
+def test_status_and_eligibility_counts(conn, settings):
+    assert queries.status_counts(conn) == {"confirmed": 7, "on_hold": 1, "completed": 1, "cancelled": 1}
+    # Same rule the API enforces: 1002 is inside the cutoff; 1004-1006 are not confirmed.
+    assert queries.eligibility_counts(conn, settings) == {"eligible": 6, "inside_cutoff": 1, "not_confirmed": 3}
+
+
+def test_capacity_summary_totals(conn, settings):
+    board = queries.schedule(conn, settings, FROZEN_NOW.date(), days=14)
+    t = queries.capacity_summary(board)["totals"]
+    # 14 days x 4 windows x 3 spots, minus the capacity-2 and capacity-1 overrides.
+    assert t["capacity"] == 165 and t["windows"] == 56
+    # Booked: 1001, 1002, 1003, 1006, 1007, 1008, 1009, 1010 (1005 is cancelled, 1004 is outside the range).
+    assert t["booked"] == 8
+    # Closed: all of today (12 - ML-1002) and tomorrow's 8 AM and 10 AM windows.
+    assert t["closed"] == 17 and t["open"] == 165 - 8 - 17
+    assert (t["full_windows"], t["open_windows"]) == (2, 48)
+    assert t["pct_booked"] == 5
+
+
+def test_capacity_summary_agrees_with_board_cells(conn, settings):
+    board = queries.schedule(conn, settings, FROZEN_NOW.date(), days=7)
+    days = queries.capacity_summary(board)["days"]
+    for row, d in zip(board["rows"], days):
+        cells = [c for c in row["cells"] if c]
+        assert d["booked"] == sum(c["booked"] for c in cells)
+        assert d["booked"] + d["open"] + d["closed"] == sum(max(c["capacity"], c["booked"]) for c in cells)
+
+
+def test_capacity_chart_geometry(conn, settings):
+    from moveline.dashboard import charts
+    days = queries.capacity_summary(queries.schedule(conn, settings, FROZEN_NOW.date(), days=14))["days"]
+    chart = charts.capacity_columns(days)
+    assert len(chart["cols"]) == 14
+    assert chart["ticks"][0]["value"] == 0 and chart["ticks"][-1]["value"] >= max(d["capacity"] for d in days)
+    today = chart["cols"][0]
+    assert [s["kind"] for s in today["segments"]] == ["booked", "closed"]  # ML-1002, rest of today closed
+    assert all(c["w"] <= 24 for c in chart["cols"])  # bar width cap
+    empty = charts.capacity_columns([])
+    assert empty["cols"] == []
+
+
+def test_escalations_carry_booking_context_and_counts(conn, settings, client, auth):
+    e = queries.list_escalations(conn, settings)[0]
+    assert (e["reference"], e["reservation_status"]) == ("ESC-00001", "confirmed")
+    assert e["pickup_window"] == "3:00 PM to 5:00 PM" and e["is_open"]
+    c = queries.escalation_counts(conn)
+    assert (c["total"], c["open"], c["in_review"], c["resolved"], c["urgent"]) == (1, 1, 0, 0, 0)
+    assert c["oldest_open"] == e["created_at"]
+    escalate_ml1003(client, auth)
+    assert queries.escalation_counts(conn)["urgent"] == 1
+
+
+def test_escalation_queue_shows_booking_on_file(dash):
+    html = dash.get("/escalations").get_data(as_text=True)
+    assert "Booking on file" in html and "3:00 PM to 5:00 PM" in html
+    assert 'id="esc-n-open" data-live>1<' in html
+
+
+def test_activity_before_after_and_day_groups(client, auth, conn, settings):
+    reschedule_ml1001(client, auth)
+    latest = queries.list_activity(conn, settings, source="integration_api")[0]
+    assert latest["before"]["window"] == "10:00 AM to 12:00 PM"
+    assert latest["after"]["window"] == "3:00 PM to 5:00 PM"
+    assert latest["day_label"] == "Today" and latest["time_label"] == "12:00 PM"
+    groups = queries.group_by_day(queries.list_activity(conn, settings))
+    assert len(groups) == 1 and len(groups[0]["events"]) == 11
+
+
+def test_activity_page_renders_change_and_historical_wording(client, auth, dash):
+    reschedule_ml1001(client, auth)
+    escalate_ml1003(client, auth)
+    html = dash.get("/activity").get_data(as_text=True)
+    assert "change__side--from" in html and "change__side--to" in html
+    assert "Recorded for staff review" in html and "Awaiting staff review" not in html
+
+
+def test_reservation_detail_shows_cutoff_deadline(conn, settings, dash):
+    d = queries.reservation_detail(conn, "ML-1001", settings)
+    # Pickup is day 5 at 10:00, so the 24-hour cutoff falls on day 4 at 10:00.
+    assert d["cutoff_label"].endswith("10:00 AM") and d["cutoff_hours"] == 24
+    html = dash.get("/reservations?selected=ML-1001").get_data(as_text=True)
+    assert "Can reschedule until" in html and "Automatic changes close in" in html
+
+
+def test_overview_chart_has_table_view_and_tooltip_data(dash):
+    html = dash.get("/").get_data(as_text=True)
+    assert html.count('class="chart__col') == 14 and "data-tip-rows=" in html
+    assert "View as table" in html and "Reservations by status" in html
+
+
+@pytest.mark.parametrize("path", PAGES + ["/nope"])
+def test_pages_are_csp_compatible(dash, path):
+    """The CSP blocks inline styles and scripts; no page may depend on them."""
+    import re
+    html = dash.get(path).get_data(as_text=True)
+    assert ' style="' not in html and " style='" not in html
+    assert not re.search(r"<script(?![^>]*\bsrc=)", html)
+    assert " on" + "click=" not in html
+
+
+# ------------------------------------------------------------------ v3
+
+def test_assets_load_from_versioned_folder(dash):
+    from moveline.dashboard import ASSET_VERSION
+    html = dash.get("/").get_data(as_text=True)
+    assert f"/static/{ASSET_VERSION}/moveline.css" in html and f"/static/{ASSET_VERSION}/moveline.js" in html
+    assert f"/static/{ASSET_VERSION}/favicon.svg" in html
+    for name in ("moveline.css", "moveline.js", "favicon.svg"):
+        assert dash.get(f"/static/{ASSET_VERSION}/{name}").status_code == 200
+
+
+def test_escalation_queue_separates_summary_from_booking_on_file(client, auth, dash):
+    escalate_ml1003(client, auth)
+    html = dash.get("/escalations").get_data(as_text=True)
+    # The model's words are shown verbatim and labeled; the record is labeled separately.
+    assert "AI-generated summary" in html and "Flight leaves soon and no earlier window is open." in html
+    assert "Booking on file" in html and "Rescheduling" in html
+    assert 'class="claim' in html and 'class="record"' in html
+    # The seed escalation is not presented as model output.
+    assert "Summary from demo seed" in html
+
+
+def test_escalation_booking_on_file_uses_shared_eligibility_rule(conn, settings):
+    from moveline.reservations import reschedule_eligibility
+    for e in queries.list_escalations(conn, settings, status="all"):
+        row = conn.execute(
+            "SELECT r.status, s.slot_date, s.start_time FROM reservations r "
+            "JOIN pickup_slots s ON s.id = r.pickup_slot_id WHERE r.booking_id = ?", (e["booking_id"],)).fetchone()
+        assert e["eligibility"] == reschedule_eligibility(row, settings.now(), settings)
+
+
+def test_reservation_rows_show_top_open_priority(client, auth, dash):
+    escalate_ml1003(client, auth)
+    html = dash.get("/reservations").get_data(as_text=True)
+    assert "esc-chip--urgent" in html
+
+
+def test_nav_count_marks_urgent(client, auth, dash):
+    assert "nav__count--urgent" not in dash.get("/").get_data(as_text=True)
+    escalate_ml1003(client, auth)
+    assert "nav__count--urgent" in dash.get("/").get_data(as_text=True)
+
+
+def test_collapse_seed_runs_keeps_every_event():
+    seed = [{"kind": "seed", "id": i, "time_label": "9:00 AM", "occurred_at": f"t{i}"} for i in (5, 4, 3)]
+    api = {"kind": "reschedule", "id": 6, "time_label": "9:05 AM", "occurred_at": "t6"}
+    out = queries.collapse_seed_runs([api] + seed)
+    assert out[0] is api and out[1]["kind"] == "seed_group" and out[1]["events"] == seed
+    # Short runs stay as individual rows.
+    assert queries.collapse_seed_runs(seed[:2]) == seed[:2]
+
+
+def test_activity_groups_seed_rows_but_lists_all_ids(dash):
+    html = dash.get("/activity").get_data(as_text=True)
+    assert "demo reservations created" in html
+    for n in range(1001, 1011):
+        assert f"ML-{n}" in html
+
+
+@pytest.mark.parametrize("seconds,label", [
+    (59, "in 1 min"), (3600, "in 1 hour"), (5 * 3600, "in 5 hours"),
+    (3 * 86400, "in 3 days"), (-7200, "2 hours ago")])
+def test_relative_labels(seconds, label):
+    from datetime import timedelta
+    assert queries._relative(timedelta(seconds=seconds)) == label
+
+
+def test_schedule_back_to_today_only_when_offset(dash):
+    assert "Back to today" not in dash.get("/schedule").get_data(as_text=True)
+    assert "Back to today" in dash.get(f"/schedule?start={day(7)}").get_data(as_text=True)
+
+
+def test_demo_status_is_read_only_and_uses_shared_rule(settings, seeded_db, conn):
+    import manage
+    before = conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
+    lines = []
+    assert manage.demo_status(settings, out=lines.append) == 0
+    text = "\n".join(lines)
+    assert "ML-1001" in text and "ML-1010" in text and "yes, until" in text
+    assert "ESC-00001 (normal)" in text  # the seeded open escalation on ML-1007
+    local = FROZEN_NOW.astimezone(settings.tz).strftime("%I:%M %p")
+    assert lines[0].startswith("Now: ") and local in lines[0]  # business time, not UTC
     assert conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0] == before

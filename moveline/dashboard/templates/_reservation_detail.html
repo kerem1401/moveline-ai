@@ -1,58 +1,85 @@
-{% from "_ui.html" import icon, status_badge, priority_badge, eligibility, source_tag %}
-<div class="detail__head">
-  <p class="detail__id">{{ r.booking_id }}</p>
-  <h2 class="detail__name">{{ r.customer_name }}</h2>
-  <div class="detail__badges">{{ status_badge(r.status) }} {{ eligibility(r.eligibility) }}</div>
-</div>
-
-<div class="pickup-card" data-key="pickup-{{ r.booking_id }}" data-rev="{{ r.rev }}">
-  <span class="pickup-card__icon">{{ icon("schedule", "icon") }}</span>
-  <div>
-    <p class="pickup-card__label">Scheduled pickup</p>
-    <p class="pickup-card__when">{{ r.pickup_label }}</p>
-    {% if not r.eligibility.eligible %}<p class="pickup-card__note">{{ r.eligibility.reason }}</p>{% endif %}
+{% from "_ui.html" import icon, status_badge, priority_badge, eligibility, source_tag, change, event_icon, summary_block %}
+<header class="detail__head">
+  <div class="detail__headrow">
+    <p class="detail__id">{{ r.booking_id }}<span class="detail__svc">{{ r.service_label }}</span></p>
+    {% if close_href %}<a class="detail__close btn btn--icon btn--ghost" href="{{ close_href }}" aria-label="Close details" title="Close (Esc)">{{ icon("close", "icon icon--sm") }}</a>{% endif %}
   </div>
-</div>
+  <h2 class="detail__name">{{ r.customer_name }}</h2>
+  <div class="detail__badges">{{ status_badge(r.status) }}{{ eligibility(r.eligibility) }}
+    {% if r.open_escalations %}<span class="esc-chip esc-chip--{{ r.top_priority or 'normal' }}">{{ icon("urgent" if r.top_priority == "urgent" else "flag", "icon icon--xs") }}{{ r.open_escalations }} open escalation{{ "s" if r.open_escalations != 1 }}</span>{% endif %}</div>
+</header>
 
-<dl class="facts">
-  <div><dt>Service</dt><dd>{{ r.service_label }}</dd></div>
-  <div><dt>Items</dt><dd class="num">{{ r.item_count }}</dd></div>
-  <div><dt>Address</dt><dd>{{ r.address or "Not recorded" }}</dd></div>
-  <div><dt>Last updated</dt><dd>{{ r.updated_at | when }}</dd></div>
-  <div class="facts__wide"><dt>Contact</dt><dd>{{ r.phone }}, {{ r.email }}</dd></div>
-  {% if r.notes %}<div class="facts__wide"><dt>Internal note</dt><dd>{{ r.notes }}</dd></div>{% endif %}
-</dl>
-
-<h3 class="detail__section">Escalations</h3>
-{% if r.escalations %}
-<ul class="mini-list">
-  {% for e in r.escalations %}
-  <li class="{% if e.priority == 'urgent' and e.status in ('open', 'in_review') %}is-urgent{% endif %}" data-key="desc-{{ e.reference }}" data-rev="{{ e.rev }}">
-    <div class="mini-list__top">{{ priority_badge(e.priority) }}<span class="queue__ref">{{ e.reference }}</span>{{ status_badge(e.status) }}</div>
-    <p class="mini-list__title">{{ e.reason_label }}</p>
-    <p class="mini-list__body">{{ e.summary }}</p>
-    <p class="feed__meta">{{ e.created_at | when }}{{ source_tag(e.source_label, e.source) }}</p>
-  </li>
-  {% endfor %}
-</ul>
-{% else %}
-<p class="muted small">No escalations for this reservation.</p>
-{% endif %}
-
-<h3 class="detail__section">History</h3>
-{% if r.activity %}
-<ol class="feed feed--tight">
-  {% for a in r.activity %}
-  <li class="feed__item feed__item--{{ a.kind }}" data-key="dact-{{ a.id }}" data-rev="{{ a.id }}">
-    <span class="feed__dot" aria-hidden="true"></span>
-    <div>
-      <p class="feed__title">{{ a.title }}</p>
-      {% if a.body %}<p class="feed__body">{{ a.body }}</p>{% endif %}
-      <p class="feed__meta"><time datetime="{{ a.occurred_at }}">{{ a.occurred_at | when }}</time>{{ source_tag(a.source_label, a.actor) }}</p>
+<section class="pickup" data-key="pickup-{{ r.booking_id }}" data-rev="{{ r.rev }}" aria-label="Scheduled pickup">
+  <div class="pickup__main">
+    <div class="datetile" aria-hidden="true">
+      <span class="datetile__wd">{{ r.pickup_weekday }}</span>
+      <span class="datetile__day">{{ r.pickup_day }}</span>
+      <span class="datetile__mon">{{ r.pickup_month }}</span>
     </div>
-  </li>
-  {% endfor %}
-</ol>
-{% else %}
-<p class="muted small">No recorded activity.</p>
-{% endif %}
+    <div>
+      <p class="pickup__label">Scheduled pickup</p>
+      <p class="pickup__date">{{ r.pickup_long_date }}</p>
+      <p class="pickup__win">{{ r.window_start }} to {{ r.window_end }} <span class="pickup__rel">{{ r.starts_in }}</span></p>
+    </div>
+  </div>
+  <div class="cutoff{% if not r.eligibility.eligible %} cutoff--closed{% endif %}">
+    {% if r.eligibility.eligible %}
+    {{ icon("clock", "icon icon--xs") }}
+    <p><strong>Can reschedule until {{ r.cutoff_label }}</strong><span>Automatic changes close {{ r.cutoff_in }}, {{ r.cutoff_hours }} hours before pickup</span></p>
+    {% else %}
+    {{ icon("lock", "icon icon--xs") }}
+    <p><strong>{{ "Change window closed" if r.eligibility.reason_code == "change_window_closed" else "Not eligible for automatic changes" }}</strong><span>{{ r.eligibility.reason }}</span></p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="dsec" aria-labelledby="dsec-cust-{{ r.booking_id }}">
+  <h3 class="dsec__h" id="dsec-cust-{{ r.booking_id }}">Customer and pickup details</h3>
+  <dl class="facts">
+    <div><dt>{{ icon("phone", "icon icon--xs") }}Phone</dt><dd class="num">{{ r.phone }}</dd></div>
+    <div><dt>{{ icon("mail", "icon icon--xs") }}Email</dt><dd>{{ r.email }}</dd></div>
+    <div class="facts__wide"><dt>{{ icon("pin", "icon icon--xs") }}Pickup address</dt><dd>{{ r.address or "Not recorded" }}</dd></div>
+    <div><dt>{{ icon("box", "icon icon--xs") }}Items</dt><dd class="num">{{ r.item_count }}</dd></div>
+    <div><dt>{{ icon("clock", "icon icon--xs") }}Last updated</dt><dd>{{ r.updated_at | when }}</dd></div>
+  </dl>
+  {% if r.notes %}
+  <div class="note">{{ icon("note", "icon icon--xs") }}<p><span class="note__label">Internal note</span>{{ r.notes }}</p></div>
+  {% endif %}
+</section>
+
+<section class="dsec" aria-labelledby="dsec-esc-{{ r.booking_id }}">
+  <h3 class="dsec__h" id="dsec-esc-{{ r.booking_id }}">Escalations <span class="dsec__n">{{ r.escalations | length }}</span></h3>
+  {% if r.escalations %}
+  <ul class="mini">
+    {% for e in r.escalations %}
+    <li class="mini__item{% if e.priority == 'urgent' and e.is_open %} is-urgent{% endif %}" data-key="desc-{{ e.reference }}" data-rev="{{ e.rev }}">
+      <div class="mini__top">{{ priority_badge(e.priority) }}<span class="ref">{{ e.reference }}</span><span class="mini__title">{{ e.reason_label }}</span>{{ status_badge(e.status) }}</div>
+      {{ summary_block(e, compact=True) }}
+      <p class="event__meta">Recorded <time datetime="{{ e.created_at }}">{{ e.created_at | when }}</time>{{ source_tag(e.source_label, e.source) }}{% if e.is_open %}<a class="link" href="{{ url_for('dash.escalations') }}#{{ e.reference }}">In queue</a>{% endif %}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="dsec__empty">No escalations for this reservation.</p>
+  {% endif %}
+</section>
+
+<section class="dsec" aria-labelledby="dsec-hist-{{ r.booking_id }}">
+  <h3 class="dsec__h" id="dsec-hist-{{ r.booking_id }}">History <span class="dsec__n">{{ r.activity | length }}</span></h3>
+  {% if r.activity %}
+  <ol class="events events--tight">
+    {% for a in r.activity %}
+    <li class="event event--{{ a.kind }}" data-key="dact-{{ a.id }}" data-rev="{{ a.id }}">
+      {{ event_icon(a.kind) }}
+      <div class="event__main">
+        <p class="event__title">{{ a.title }}</p>
+        {{ change(a, compact=True) }}
+        <p class="event__meta"><time datetime="{{ a.occurred_at }}">{{ a.occurred_at | when }}</time>{{ source_tag(a.source_label, a.actor) }}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="dsec__empty">No recorded activity.</p>
+  {% endif %}
+</section>

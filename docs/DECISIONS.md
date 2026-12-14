@@ -87,18 +87,93 @@ A running record for interview preparation. Each entry covers what was chosen an
 - **Troubleshooting:** the first builder test returned 500 because no test input was entered. The fix was to enter `ML-1001` as the test value.
 - **A known exposure point:** ngrok's local inspector (127.0.0.1:4040) records request headers, including the token. It's local only, but don't screen-share it.
 
+## Phase 3 findings, 2026-12-13
+
+Reported results come from manual tests. Database results were read from a read-only snapshot of `instance/moveline.db`.
+
+- **End to end works** (reported): Alex used all four tools through ngrok in development chat, over a callback, and on a direct inbound call to a free Bland number.
+- **Writes are in the database** (verified): two `integration_api` reschedules of ML-1001 and three urgent escalations (ESC-00002 to ESC-00004). Each has its matching `activity_log` row.
+- **Backend rules held** (reported): full windows weren't offered, the 24-hour cutoff blocked late changes, and duplicate escalations were caught. These are API rules, so they held whatever the prompt said.
+- **Prompt-level gaps** (reported and visible in the data):
+  - Alex has sometimes implied that staff were notified.
+  - ESC-00003's summary misstates ML-1001's current window and its eligibility.
+  - Both are agent-output problems the API can't prevent. The fixes are prompt wording, plus making staff check summaries against the booking on file.
+
+## Phase 4 dashboard redesign decisions
+
+26. **Ship the redesign alongside the running version, not over it.**
+   - Waitress serves Jinja templates from an in-memory cache once loaded (debug is off), but reads static files from disk on every request.
+   - Editing `dashboard.css` in place would have restyled the running dashboard mid-test with mismatched markup.
+   - So the redesign uses new asset names (`moveline.css`, `moveline.js`). Before any template was edited, every page of the running dashboard was viewed once, so its cache held the old templates.
+   - Restarting the dashboard is the activation step.
+27. **Server-rendered SVG charts, no chart library.**
+   - The CSP forbids inline styles, and the project forbids CDNs and build tools.
+   - `charts.py` computes geometry in Python, and Jinja writes it as SVG attributes, which the CSP allows.
+   - Each chart has a "View as table" fallback. Tooltips are added by JavaScript with `textContent`, and they repeat values that are also in the table.
+28. **Only figures the database can back.**
+   - Every metric is a count or sum over existing rows, defined in the interface (README, "Metric definitions").
+   - There's no call volume, conversation count, AI activity or performance figure, because nothing records them.
+   - Read-only tool calls (lookups, availability) aren't logged, and the dashboard says so on the Activity page.
+29. **Show the booking on file beside each escalation summary.**
+   - Agent-written summaries can be wrong (finding above).
+   - The queue therefore shows the reservation's current window and status, read live, next to the recorded summary, with a note to check one against the other.
+30. **Historical wording in the log.** Escalation events read "Recorded for staff review", not "Awaiting staff review", because a log row describes the moment it was written, and the escalation may have been resolved since.
+31. **Reuse the API's eligibility rule for counts.**
+   - "Automatic rescheduling right now" counts come from `reschedule_eligibility()`, through `list_reservations()`.
+   - The cutoff deadline shown in the detail panel is display-only arithmetic on the configured cutoff.
+32. **Keep the refresh contract.**
+   - New live counts (status tabs, escalation tabs, source tabs) are `data-live` elements with stable ids, so the existing swap logic updates them.
+   - URL parameters and the routes are unchanged.
+33. **Light theme only.** A dark theme would double the visual QA for a local operations tool. It's listed as a possible extension, not implemented.
+
+## Phase 4 refinement (v3) decisions, 2026-12-13
+
+34. **A versioned asset folder instead of renamed files.**
+   - v2 proved the approach (new filenames, restart to activate). v3 makes it a convention: assets live in `static/v3/`, and `ASSET_VERSION` in `moveline/dashboard/__init__.py` builds the URLs.
+   - The running v2 process still links to `static/moveline.css`, which is untouched, so it can't end up with v3 styles on v2 markup.
+   - Cost: old folders pile up until someone deletes them. They're deleted after activation, with approval.
+35. **Provenance is a visual channel.**
+   - Model-written text and stored records look different everywhere they appear. Summaries are a "claim": a muted indigo tint, a dashed edge, a sparkle icon and the label "AI-generated summary". The reservation is a "record": white, a solid edge, a navy "Booking on file" label and a "live" tag.
+   - Indigo is the one new hue. It's used for nothing else, so it reads as "this came from the agent", not as a status.
+   - Seed summaries are labeled "Summary from demo seed", not "AI-generated", because the seed wrote them.
+36. **No automatic mismatch detection.** It's tempting to flag ESC-00003 because its summary names a different window from the booking. But that means parsing free model text, which is the unreliable part to begin with. A false "matches" would be worse than no flag. The interface puts the two side by side and leaves the judgment to staff. ESC-00003 is kept exactly as recorded.
+37. **Rescheduling eligibility on each escalation comes from the shared rule.** `list_escalations()` calls `reschedule_eligibility()` with the reservation's current status and slot, so the queue can't disagree with what the API would allow. A test checks this for every escalation.
+38. **Overview is ordered for an ops manager's first minute.** The review queue and recent changes come first, then capacity and the status mix, then the next pickups. Each queue item is three lines: priority, reference and reason; the booking on file with eligibility; a two-line clamp of the summary.
+39. **A shorter chart that's readable without hovering.** Height 250 to 196. A "Booked" value row under the day labels gives the one number people look for (a direct label for the main series, not a number on every segment). The chart is one tab stop, and the arrow keys, Home and End move between days (a roving tabindex).
+40. **The schedule board scrolls inside its card.** `position: sticky` sticks to the nearest scrolling ancestor. Because the board needs horizontal scroll on small screens, its wrapper is a scroll container anyway. So the wrapper gets a max height, and both the window header row and the date column stick within it.
+   - The four slot states differ by more than color: open (white, teal count), full (amber hatch), inside cutoff (dashed edge and a lock icon), past (flat gray, no edge).
+41. **Real changes stand out in the log.** Reschedules get a teal left rule and escalations an orange one. Runs of three or more consecutive seed rows fold into one expandable row ("10 demo reservations created"), and every booking ID stays inside it. API writes keep their teal source tag; seed rows have an outlined one.
+42. **A navy sidebar and a bay logo.** The mark is three bays, two filled, which is the same element the schedule draws. The navy sidebar gives the workspace an identity without new colors.
+43. **Copy states limits plainly.** The Escalations header says "Recording one does not alert anyone or guarantee an outcome." Open items show a single "Awaiting review" state, not both "Open" and "Awaiting review".
+
 ## Limitations and known gaps
 
-- **A booking ID is not identity verification.** Anyone who knows or guesses `ML-1001` can view and reschedule it. A real system would verify a second factor (phone match, email OTP) before showing data or making changes.
-- **One shared static token.** There's no per-client key, rotation or rate limiting. If the token leaks, it has to be replaced manually in `.env` and in Bland.
-- **SQLite is single-writer.** That's fine for a demo. A multi-instance deployment would need Postgres or MariaDB with row-level locking.
-- **Not yet verified against Bland:** whether Bland V2 webhook tools pass non-2xx response bodies (404, 409, 422) to the agent. If they don't, business rejections may need to return 200 with `ok: false`. The `ML-9999` test settles this. Path parameters are now verified: `{{booking_id}}` in the URL works.
-- **A public URL while the tunnel runs.** Anyone who finds the ngrok URL can reach `/api/health`. Every other route needs the token. Stop ngrok when you're not testing.
-- **Strict time format.** `start_time` must be 24-hour `HH:MM`. "1 PM" is rejected with `invalid_time`. The agent prompt will need to convert, or the parser will need extending.
-- **Seed day offsets drift.** After a few days, "upcoming" demo pickups become past. Run `reset-dev-db --yes` before a demo.
-- **Escalations are open-ended.** No notification is sent. Staff will see them in the Phase 2 dashboard.
-- **The dashboard has no login.** It's protected only by binding to 127.0.0.1. A real deployment would need SSO and role-based access before exposing it anywhere.
-- **Read-only dashboard.** Staff can't resolve or update escalations in the interface yet. Status changes need SQL or a future feature, which would write `activity_log` rows with `actor = "dashboard"`.
-- **Refresh polls every 15 seconds** rather than pushing updates. That's fine for one operator. Server-sent events would be the next step at scale.
-- **Reservation search filters in Python** after a single query. That's fine for hundreds of rows. A large dataset would need SQL filtering and pagination.
-- **Visual verification** was done with headless Chrome screenshots at 1440px and 1024px. Screen-reader and keyboard walkthroughs still need a manual pass.
+**Agent behavior**
+- **Escalation wording isn't fully reliable.** Alex has sometimes implied that operations staff were notified or are aware of an escalation. Prompt changes improved this, but it still needs validating over more calls.
+- **Agent-written summaries can be inaccurate.** For example, they can mix up the current and requested pickup windows (ESC-00003). Staff should check them against the booking on file, which the escalation queue now shows beside each summary.
+
+**What escalations are**
+- **Recorded for staff review, nothing more.** There's no notification, no human transfer, no guaranteed response and no guaranteed scheduling exception.
+- **The dashboard is read-only.** Staff can't resolve or update escalations in the interface. Status changes would need SQL or a future feature, which would log `actor = "dashboard"`.
+
+**What the dashboard can see**
+- **Only persisted changes.** It shows reservations, escalations and logged writes (reschedules, escalations). It doesn't see Bland conversations, calls, transcripts, or read-only tool calls like lookups and availability checks.
+- **Relative times are approximate.** "In 36 hours" and "1 hour ago" are whole units, rounded down, computed when the page renders and refreshed every 15 seconds.
+- **Its source label is "Integration API".** The API can't tell whether Bland or another authenticated client made a call.
+
+**Security and deployment**
+- **A booking ID isn't identity verification.** Anyone who knows or guesses `ML-1001` can view and reschedule it. A production system would verify a second factor (phone match, email OTP) first.
+- **One shared static token.** There's no per-client key, scheduled rotation or rate limiting. Rotating the token after testing is a required task: change `.env` and the Bland secret together.
+- **Local backend.** The API runs on this Mac and is reachable only while ngrok runs. If the laptop sleeps, or ngrok or the API stops, Alex's tools fail. While the tunnel is up, anyone with the URL can reach `/api/health`. Every other route needs the token.
+- **The dashboard is local only, with no login.** It's protected only by binding to 127.0.0.1. Exposing it anywhere would need SSO and role-based access first.
+- **SQLite is single-writer.** That's fine for a demo. A multi-instance deployment would need Postgres or MariaDB.
+
+**Contract and data**
+- **Non-2xx behavior in Bland isn't fully documented here.** Invalid booking handling works (reported), but whether Alex sees our `error.code` on 4xx responses wasn't recorded. If it doesn't, the fallback is 200 + `ok: false`, which is a contract change needing approval.
+- **Strict time format.** `start_time` must be 24-hour `HH:MM`. "1 PM" is rejected with `invalid_time`.
+- **Seed day offsets drift, and test records stay.** Run `reset-dev-db --yes`, with both servers stopped, before a demo.
+
+**Dashboard implementation**
+- **Polling, not push.** Refresh polls every 15 seconds. That's fine for one operator; server-sent events would be the next step.
+- **Search filters in Python** after one query. That's fine for hundreds of rows; it would need SQL filtering and pagination at scale.
+- **Visual checks were automated screenshots only.** They were taken in headless Chrome at 1440, 1024 and 500px. Headless Chrome on macOS won't lay out narrower than 500px, and the CSP blocks iframes, so phone widths below that are unverified. Screen-reader and full keyboard walkthroughs still need a manual pass.

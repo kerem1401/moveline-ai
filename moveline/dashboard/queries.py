@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from moveline.config import Settings
 from moveline.escalations import OPEN_STATUSES, PRIORITIES, REASONS
 from moveline.reservations import CAPACITY_STATUSES, reschedule_eligibility, slot_state
-from moveline.validation import utc_iso, window_label
+from moveline.validation import local_datetime, utc_iso, window_label
 
 RESERVATION_STATUSES = ("confirmed", "on_hold", "completed", "cancelled")
 SOURCES = {"integration_api": "Integration API", "seed": "Demo seed", "dashboard": "Dashboard"}
@@ -24,6 +24,7 @@ REASON_LABELS = {
 }
 SERVICE_LABELS = {"storage_pickup": "Storage pickup", "storage_delivery": "Storage delivery", "local_move": "Local move"}
 _PRIORITY_ORDER = "CASE e.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END"
+PRIORITY_BY_RANK = {0: "urgent", 1: "high", 2: "normal", 3: "low"}
 _CAP = ",".join(f"'{s}'" for s in CAPACITY_STATUSES)  # constants, not user input
 _OPEN = ",".join(f"'{s}'" for s in OPEN_STATUSES)
 
@@ -67,12 +68,90 @@ def open_escalation_count(conn) -> int:
     return conn.execute(f"SELECT COUNT(*) FROM escalations WHERE status IN ({_OPEN})").fetchone()[0]
 
 
+def status_counts(conn) -> dict:
+    """Reservations per status, every status present (zero when none)."""
+    counts = dict.fromkeys(RESERVATION_STATUSES, 0)
+    for row in conn.execute("SELECT status, COUNT(*) AS n FROM reservations GROUP BY status"):
+        counts[row["status"]] = row["n"]
+    return counts
+
+
+def eligibility_counts(conn, settings: Settings) -> dict:
+    """How many reservations Alex could reschedule right now, using the API's own rule."""
+    counts = {"eligible": 0, "inside_cutoff": 0, "not_confirmed": 0}
+    for r in list_reservations(conn, settings):
+        e = r["eligibility"]
+        if e["eligible"]:
+            counts["eligible"] += 1
+        elif e["reason_code"] == "change_window_closed":
+            counts["inside_cutoff"] += 1
+        else:
+            counts["not_confirmed"] += 1
+    return counts
+
+
+def capacity_summary(board: dict) -> dict:
+    """Per-day and total spot counts derived from a schedule() board.
+
+    Every number is a sum over published windows: booked spots, spots still
+    bookable (window 'available'), and unbooked spots that can't be booked
+    (inside the cutoff, past, or inactive).
+    """
+    days = []
+    totals = {"capacity": 0, "booked": 0, "open": 0, "closed": 0,
+              "windows": 0, "full_windows": 0, "open_windows": 0}
+    for row in board["rows"]:
+        day = {"date": row["date"], "weekday": row["weekday"], "day_label": row["day_label"],
+               "is_today": row["is_today"], "capacity": 0, "booked": 0, "open": 0, "closed": 0}
+        for cell in row["cells"]:
+            if cell is None:
+                continue
+            day["capacity"] += cell["capacity"]
+            day["booked"] += cell["booked"]
+            if cell["state"] == "available":
+                day["open"] += cell["remaining"]
+                totals["open_windows"] += 1
+            else:
+                day["closed"] += cell["remaining"]
+            totals["windows"] += 1
+            totals["full_windows"] += cell["state"] == "full"
+        day["pct_booked"] = _pct(day["booked"], day["capacity"])
+        for key in ("capacity", "booked", "open", "closed"):
+            totals[key] += day[key]
+        days.append(day)
+    totals["pct_booked"] = _pct(totals["booked"], totals["capacity"])
+    return {"days": days, "totals": totals}
+
+
+def escalation_counts(conn) -> dict:
+    row = conn.execute(
+        f"""SELECT COUNT(*) AS total,
+                   COALESCE(SUM(status IN ({_OPEN})), 0) AS open,
+                   COALESCE(SUM(status = 'in_review'), 0) AS in_review,
+                   COALESCE(SUM(status IN ('resolved', 'closed')), 0) AS resolved,
+                   COALESCE(SUM(status IN ({_OPEN}) AND priority = 'urgent'), 0) AS urgent,
+                   MIN(CASE WHEN status IN ({_OPEN}) THEN created_at END) AS oldest_open
+            FROM escalations"""
+    ).fetchone()
+    return dict(row)
+
+
+def activity_source_counts(conn) -> dict:
+    counts = dict.fromkeys(SOURCES, 0)
+    for row in conn.execute("SELECT actor, COUNT(*) AS n FROM activity_log GROUP BY actor"):
+        if row["actor"] in counts:
+            counts[row["actor"]] = row["n"]
+    return counts
+
+
 def upcoming_pickups(conn, settings: Settings, limit: int = 6) -> list[dict]:
     rows = conn.execute(
         f"""SELECT r.booking_id, r.status, r.service_type, c.first_name, c.last_name,
                    s.slot_date, s.start_time, s.end_time,
                    (SELECT COUNT(*) FROM escalations e WHERE e.reservation_id = r.id
-                      AND e.status IN ({_OPEN})) AS open_escalations
+                      AND e.status IN ({_OPEN})) AS open_escalations,
+                   (SELECT MIN({_PRIORITY_ORDER}) FROM escalations e WHERE e.reservation_id = r.id
+                      AND e.status IN ({_OPEN})) AS top_priority_rank
             FROM reservations r
             JOIN customers c ON c.id = r.customer_id
             JOIN pickup_slots s ON s.id = r.pickup_slot_id
@@ -98,6 +177,10 @@ def _reservation_summary(row, settings: Settings) -> dict:
         "window": f"{_clock(row['start_time'])} to {_clock(row['end_time'])}",
         "eligibility": elig,
         "open_escalations": row["open_escalations"] if "open_escalations" in keys else 0,
+        "top_priority": (PRIORITY_BY_RANK.get(row["top_priority_rank"])
+                         if "top_priority_rank" in keys else None),
+        "starts_in": _relative(local_datetime(row["slot_date"], row["start_time"], settings.tz)
+                               - settings.now()),
         "rev": row["updated_at"] if "updated_at" in keys else "",
     }
 
@@ -108,7 +191,9 @@ def list_reservations(conn, settings: Settings, q="", status="", eligibility="",
         f"""SELECT r.id, r.booking_id, r.status, r.service_type, r.updated_at,
                    c.first_name, c.last_name, s.slot_date, s.start_time, s.end_time,
                    (SELECT COUNT(*) FROM escalations e WHERE e.reservation_id = r.id
-                      AND e.status IN ({_OPEN})) AS open_escalations
+                      AND e.status IN ({_OPEN})) AS open_escalations,
+                   (SELECT MIN({_PRIORITY_ORDER}) FROM escalations e WHERE e.reservation_id = r.id
+                      AND e.status IN ({_OPEN})) AS top_priority_rank
             FROM reservations r
             JOIN customers c ON c.id = r.customer_id
             JOIN pickup_slots s ON s.id = r.pickup_slot_id
@@ -142,7 +227,9 @@ def reservation_detail(conn, booking_id: str, settings: Settings) -> dict | None
         f"""SELECT r.*, c.first_name, c.last_name, c.email, c.phone,
                    s.slot_date, s.start_time, s.end_time,
                    (SELECT COUNT(*) FROM escalations e WHERE e.reservation_id = r.id
-                      AND e.status IN ({_OPEN})) AS open_escalations
+                      AND e.status IN ({_OPEN})) AS open_escalations,
+                   (SELECT MIN({_PRIORITY_ORDER}) FROM escalations e WHERE e.reservation_id = r.id
+                      AND e.status IN ({_OPEN})) AS top_priority_rank
             FROM reservations r
             JOIN customers c ON c.id = r.customer_id
             JOIN pickup_slots s ON s.id = r.pickup_slot_id
@@ -152,7 +239,21 @@ def reservation_detail(conn, booking_id: str, settings: Settings) -> dict | None
     if row is None:
         return None
     detail = _reservation_summary(row, settings)
+    # Display only: the latest moment the cutoff rule (enforced in
+    # reservations.reschedule_eligibility) still allows an automatic change.
+    cutoff = local_datetime(row["slot_date"], row["start_time"], settings.tz) - timedelta(
+        hours=settings.reschedule_cutoff_hours)
     detail.update(
+        cutoff_label=f"{cutoff.strftime('%a, %b')} {cutoff.day}, {_clock(cutoff.strftime('%H:%M'))}",
+        cutoff_in=_relative(cutoff - settings.now()),
+        cutoff_passed=cutoff <= settings.now(),
+        pickup_weekday=date.fromisoformat(row["slot_date"]).strftime("%a"),
+        pickup_long_date=f"{date.fromisoformat(row['slot_date']).strftime('%A, %B')} {date.fromisoformat(row['slot_date']).day}",
+        cutoff_hours=settings.reschedule_cutoff_hours,
+        pickup_month=date.fromisoformat(row["slot_date"]).strftime("%b"),
+        pickup_day=date.fromisoformat(row["slot_date"]).day,
+        window_start=_clock(row["start_time"]),
+        window_end=_clock(row["end_time"]),
         email=row["email"],
         phone=row["phone"],
         address=row["pickup_address"],
@@ -229,10 +330,12 @@ def list_escalations(conn, settings: Settings, status="open", priority="", reser
     if reservation_id is not None:
         where.append("e.reservation_id = ?")
         args.append(reservation_id)
-    sql = f"""SELECT e.*, r.booking_id, c.first_name, c.last_name
+    sql = f"""SELECT e.*, r.booking_id, r.status AS reservation_status, c.first_name, c.last_name,
+                     s.slot_date, s.start_time, s.end_time
               FROM escalations e
               JOIN reservations r ON r.id = e.reservation_id
               JOIN customers c ON c.id = r.customer_id
+              JOIN pickup_slots s ON s.id = r.pickup_slot_id
               {"WHERE " + " AND ".join(where) if where else ""}
               ORDER BY CASE WHEN e.status IN ({_OPEN}) THEN 0 ELSE 1 END, {_PRIORITY_ORDER}, e.created_at DESC
               LIMIT ?"""
@@ -249,7 +352,18 @@ def list_escalations(conn, settings: Settings, status="open", priority="", reser
         "source": r["source"],
         "source_label": SOURCES.get(r["source"], r["source"]),
         "created_at": r["created_at"],
-        "rev": f"{r['id']}:{r['status']}:{r['updated_at']}",
+        "is_open": r["status"] in OPEN_STATUSES,
+        # The booking as it stands now, so staff can check the summary against it.
+        "reservation_status": r["reservation_status"],
+        "pickup_date_label": _date_label(r["slot_date"]),
+        "pickup_window": f"{_clock(r['start_time'])} to {_clock(r['end_time'])}",
+        "pickup_starts_in": _relative(local_datetime(r["slot_date"], r["start_time"], settings.tz)
+                                      - settings.now()),
+        # Same rule the API enforces, evaluated on the reservation as it is now.
+        "eligibility": reschedule_eligibility(
+            {"status": r["reservation_status"], "slot_date": r["slot_date"], "start_time": r["start_time"]},
+            settings.now(), settings),
+        "rev": f"{r['id']}:{r['status']}:{r['updated_at']}:{r['reservation_status']}:{r['slot_date']}{r['start_time']}",
     } for r in rows]
 
 
@@ -283,24 +397,52 @@ def list_activity(conn, settings: Settings, source="", reservation_id=None, excl
     if slot_ids:
         marks = ",".join("?" * len(slot_ids))
         for s in conn.execute(f"SELECT * FROM pickup_slots WHERE id IN ({marks})", tuple(slot_ids)):
-            slots[s["id"]] = f"{_date_label(s['slot_date'])}, {_clock(s['start_time'])}"
+            slots[s["id"]] = {
+                "short": f"{_date_label(s['slot_date'])}, {_clock(s['start_time'])}",
+                "date": _date_label(s["slot_date"]),
+                "window": f"{_clock(s['start_time'])} to {_clock(s['end_time'])}",
+            }
 
-    return [_describe(r, d, slots) for r, d in parsed]
+    today = settings.now().astimezone(settings.tz).date()
+    items = []
+    for r, d in parsed:
+        item = _describe(r, d, slots)
+        local = to_local(r["occurred_at"], settings)
+        offset = (today - local.date()).days
+        item["day"] = local.date().isoformat()
+        item["day_label"] = {0: "Today", 1: "Yesterday"}.get(offset, _date_label(local.date().isoformat()))
+        item["time_label"] = _clock(local.strftime("%H:%M"))
+        items.append(item)
+    return items
+
+
+def group_by_day(items: list[dict]) -> list[dict]:
+    """[{day, day_label, events}] in the order given (newest first)."""
+    groups: list[dict] = []
+    for item in items:
+        if not groups or groups[-1]["day"] != item["day"]:
+            groups.append({"day": item["day"], "day_label": item["day_label"], "events": []})
+        groups[-1]["events"].append(item)
+    return groups
 
 
 def _describe(row, details: dict, slots: dict) -> dict:
     action = row["action"]
     booking = row["booking_id"] or details.get("booking_id") or ""
+    before = after = None
     if action == "reservation.rescheduled":
+        before = slots.get(details.get("from_slot_id"))
+        after = slots.get(details.get("to_slot_id"))
         title = f"{booking} rescheduled"
-        body = (f"Moved from {slots.get(details.get('from_slot_id'), 'an earlier window')} "
-                f"to {slots.get(details.get('to_slot_id'), 'a new window')}")
+        body = (f"Moved from {before['short'] if before else 'an earlier window'} "
+                f"to {after['short'] if after else 'a new window'}")
         kind = "reschedule"
     elif action == "escalation.created":
         ref = esc_reference(row["escalation_id"]) if row["escalation_id"] else "Escalation"
         title = f"{ref} recorded for {booking}"
+        # Historical wording: the escalation may have been resolved since.
         body = (f"{REASON_LABELS.get(details.get('reason'), 'Escalation')}, "
-                f"{details.get('priority', 'normal')} priority. Awaiting staff review.")
+                f"{details.get('priority', 'normal')} priority. Recorded for staff review.")
         kind = "escalation"
     elif action == "reservation.seeded":
         title, body, kind = f"{booking} added", "Created by the demo data seed", "seed"
@@ -315,10 +457,64 @@ def _describe(row, details: dict, slots: dict) -> dict:
         "title": title,
         "body": body,
         "kind": kind,
+        "before": before,
+        "after": after,
+        "reason_label": REASON_LABELS.get(details.get("reason"), "") if kind == "escalation" else "",
+        "priority": details.get("priority", "") if kind == "escalation" else "",
     }
 
 
 # ----------------------------------------------------------------- helpers
+
+def _relative(delta: timedelta) -> str:
+    """'in 5 hours', 'in 3 days', '2 hours ago'. Whole units, rounded down."""
+    seconds = int(delta.total_seconds())
+    future, seconds = seconds >= 0, abs(seconds)
+    if seconds < 3600:
+        n, unit = max(seconds // 60, 1), "min"
+    elif seconds < 2 * 86400:
+        n, unit = seconds // 3600, "hour"
+    else:
+        n, unit = seconds // 86400, "day"
+    label = f"{n} {unit}{'s' if n != 1 and unit != 'min' else ''}"
+    return f"in {label}" if future else f"{label} ago"
+
+
+def latest_activity_at(conn, action: str) -> str | None:
+    return conn.execute("SELECT MAX(occurred_at) FROM activity_log WHERE action = ?", (action,)).fetchone()[0]
+
+
+def collapse_seed_runs(events: list[dict], min_run: int = 3) -> list[dict]:
+    """Fold runs of consecutive seed events into one expandable item.
+
+    Every original event is kept inside the group, so nothing is hidden for good.
+    """
+    out: list[dict] = []
+    run: list[dict] = []
+
+    def flush():
+        if len(run) >= min_run:
+            out.append({"kind": "seed_group", "id": f"seed-{run[-1]['id']}-{run[0]['id']}",
+                        "events": list(run), "time_label": run[0]["time_label"],
+                        "occurred_at": run[0]["occurred_at"]})
+        else:
+            out.extend(run)
+        run.clear()
+
+    for e in events:
+        if e["kind"] == "seed":
+            run.append(e)
+        else:
+            flush()
+            out.append(e)
+    flush()
+    return out
+
+
+def _pct(part: int, whole: int) -> int:
+    """Whole-number percentage for CSS width classes (pct-0 to pct-100)."""
+    return round(100 * part / whole) if whole else 0
+
 
 def _clock(hhmm: str) -> str:
     h, m = (int(x) for x in hhmm.split(":"))

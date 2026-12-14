@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ r.booking_id }}{% endblock %}
+{% block crumbs %}<a class="crumb" href="{{ url_for('dash.reservations', selected=r.booking_id) }}">Reservations</a>{% endblock %}
 {% block heading %}{{ r.booking_id }}{% endblock %}
-{% block description %}<a class="link" href="{{ url_for('dash.reservations', selected=r.booking_id) }}">Back to reservations</a>{% endblock %}
+{% block description %}{{ r.customer_name }}, {{ r.service_label | lower }}{% endblock %}
 {% block content %}
-<section class="panel detail detail--page">
+<section class="card detail detail--page" data-detail>
   {% include "_reservation_detail.html" %}
 </section>
 {% endblock %}

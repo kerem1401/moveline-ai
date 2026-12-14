@@ -1,20 +1,37 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon %}
+{% from "_ui.html" import icon, meter %}
 {% block title %}Pickup schedule{% endblock %}
 {% block heading %}Pickup schedule{% endblock %}
-{% block description %}Crew capacity per pickup window. Each bay is one booking spot.{% endblock %}
+{% block description %}Crew capacity for each pickup window. Each bay is one booking spot.{% endblock %}
 
 {% block toolbar %}
-<nav class="toolbar" aria-label="Date range">
-  <a class="btn btn--quiet" href="{{ url_for('dash.schedule', start=prev_start) }}">{{ icon("chevron-left", "icon icon--sm") }}<span>Previous week</span></a>
-  <span class="range">{{ board.start.strftime("%b") }} {{ board.start.day }} to {{ board.end.strftime("%b") }} {{ board.end.day }}, {{ board.end.year }}</span>
-  <a class="btn btn--quiet" href="{{ url_for('dash.schedule', start=next_start) }}"><span>Next week</span>{{ icon("chevron-right", "icon icon--sm") }}</a>
-  {% if not is_current %}<a class="link toolbar__clear" href="{{ url_for('dash.schedule') }}">Back to today</a>{% endif %}
+<nav class="toolbar toolbar--schedule" aria-label="Date range">
+  <div class="pager">
+    <a class="btn btn--icon" href="{{ url_for('dash.schedule', start=prev_start) }}" aria-label="Previous week" title="Previous week">{{ icon("chevron-left", "icon icon--sm") }}</a>
+    <a class="btn btn--icon" href="{{ url_for('dash.schedule', start=next_start) }}" aria-label="Next week" title="Next week">{{ icon("chevron-right", "icon icon--sm") }}</a>
+    <span class="range">{{ board.start.strftime("%a, %b") }} {{ board.start.day }} to {{ board.end.strftime("%a, %b") }} {{ board.end.day }}, {{ board.end.year }}</span>
+    {% if is_current %}<span class="range__tag">Starts today</span>{% else %}<a class="btn" href="{{ url_for('dash.schedule') }}">{{ icon("calendar", "icon icon--xs") }}Back to today</a>{% endif %}
+  </div>
+  <ul class="legend" aria-label="Legend">
+    <li><span class="legend__bays"><span class="bay bay--filled"></span><span class="bay"></span></span>Booked, open spot</li>
+    <li><span class="legend__sw legend__sw--full"></span>Full</li>
+    <li><span class="legend__sw legend__sw--cutoff"></span>Inside 24h cutoff</li>
+    <li><span class="legend__sw legend__sw--past"></span>Past</li>
+  </ul>
 </nav>
 {% endblock %}
 
 {% block content %}
-<section class="panel">
-  {% with compact=False %}{% include "_board.html" %}{% endwith %}
+{% set t = capacity.totals %}
+<section class="stats stats--compact" aria-label="Capacity in this range">
+  <div class="stat">
+    <span class="stat__label">Spots booked</span>
+    <span class="stat__row"><span class="stat__value">{{ t.pct_booked }}%</span><span class="stat__unit">{{ t.booked }} of {{ t.capacity }}</span></span>
+    {{ meter(t.pct_booked, t.pct_booked ~ "% booked") }}
+  </div>
+  <div class="stat"><span class="stat__label">Still bookable</span><span class="stat__row"><span class="stat__value">{{ t.open }}</span><span class="stat__unit">spots in open windows</span></span></div>
+  <div class="stat"><span class="stat__label">Windows open</span><span class="stat__row"><span class="stat__value">{{ t.open_windows }}</span><span class="stat__unit">of {{ t.windows }} accepting bookings</span></span></div>
+  <div class="stat"><span class="stat__label">Fully booked</span><span class="stat__row"><span class="stat__value">{{ t.full_windows }}</span><span class="stat__unit">{{ "window" if t.full_windows == 1 else "windows" }} with no spots left</span></span></div>
 </section>
+{% include "_board.html" %}
 {% endblock %}

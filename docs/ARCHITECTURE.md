@@ -4,7 +4,8 @@
 
 ```mermaid
 flowchart LR
-    C[Customer] -->|voice or web chat| A[Bland AI V2 agent: Alex]
+    C[Customer] -->|inbound phone call or chat| A[Bland AI V2 agent: Alex]
+    A -->|Search sources tool| KB[(Bland knowledge base<br/>company policies)]
     A -->|HTTPS webhook + X-Moveline-Token| N[ngrok tunnel<br/>YOUR-STATIC-DOMAIN.ngrok-free.dev]
     N -->|localhost:5050| API[Integration API<br/>Flask + waitress<br/>/api/* only]
     API --> S[Service layer<br/>reservations.py, escalations.py]
@@ -13,9 +14,11 @@ flowchart LR
     D --> S
 ```
 
+Two kinds of knowledge reach Alex. **Policy** questions (what MoveLine offers, general rules) are answered from the Bland knowledge base through the Search sources tool, inside Bland. **Booking** facts and every change go through the four webhook tools to our API, which is the only authority on reservations, capacity and the cutoff. The knowledge base can describe the 24-hour rule, but the API is what enforces it.
+
 The API and the dashboard are two separate Flask apps (two processes and two ports) that share one database and one service layer. ngrok forwards only to port 5050, so dashboard routes are unreachable from outside. `tests/test_health_auth_isolation.py` checks that the API registers nothing outside `/api/`.
 
-## Bland tool call path (verified for lookup_reservation)
+## Bland tool call path
 
 1. Alex decides to call `lookup_reservation` and fills the `booking_id` input from the conversation.
 2. Bland builds `GET https://YOUR-STATIC-DOMAIN.ngrok-free.dev/api/reservations/ML-1001`. It adds `X-Moveline-Token` from the `moveline_api_token` secret.
@@ -23,7 +26,7 @@ The API and the dashboard are two separate Flask apps (two processes and two por
 4. The API checks the token, runs the lookup, and returns JSON.
 5. Bland wraps the reply: the body goes under `$.data.rest_api_get_data` and the status under `$.data.rest_api_get_status`. Only mapped output fields reach Alex.
 
-The full round trip took 450 ms in the builder test.
+The round trip took 450 ms in the first builder test (one measurement, not a benchmark). The other three tools follow the same path. The POST tools put our body under `$.data.rest_api_post_data`.
 
 ## Request flow: reschedule
 
@@ -46,9 +49,11 @@ The full round trip took 450 ms in the builder test.
 ## Dashboard data flow
 
 1. **Server rendering.** The browser requests a page such as `/reservations?q=maya&selected=ML-1001`. `routes.py` calls `dashboard/queries.py` on a read-only connection (`PRAGMA query_only`), and Jinja renders the HTML. Eligibility and slot status come from the same `reschedule_eligibility()` and `slot_state()` functions the API enforces, so the two can't disagree.
-2. **Refresh.** Every 15 seconds, `static/dashboard.js` refetches the current URL. It parses the HTML and replaces only the `[data-live]` regions. Elements carry `data-key` and `data-rev` (for example, a reservation's `updated_at`). Any key whose revision changed, or that is new, gets a short highlight.
+2. **Refresh.** Every 15 seconds, `static/v3/moveline.js` refetches the current URL. It parses the HTML and replaces only the `[data-live]` regions. Elements carry `data-key` and `data-rev` (for example, a reservation's `updated_at`). Any key whose revision changed, or that is new, gets a short highlight. Open `<details>` sections (by id) and the scroll position of the schedule board survive the swap, and focus stays on the element that had it.
 3. **Interaction state.** Filters and the selected reservation live in the URL, so they survive refreshes, reloads and shared links. The toolbar sits outside the swapped regions, which keeps typing and focus intact.
-4. **What the dashboard never handles.** It never receives the API token: its factory replaces `api_token` with `None`. It never calls the API, and it never writes to the database.
+4. **Derived figures and charts.** Everything on the Overview and Schedule is computed from the same rows. `queries.capacity_summary()` sums the `schedule()` board into booked, bookable and closed spots per day. `queries.status_counts()`, `eligibility_counts()`, `escalation_counts()` and `activity_source_counts()` are plain `COUNT`/`GROUP BY` queries, or reuse the API's eligibility rule. `dashboard/charts.py` turns the per-day numbers into SVG geometry. The page CSP blocks inline `style` attributes, so sizes travel as SVG attributes, or as `.pct-N` width classes from the stylesheet. Nothing is estimated, and there are no call or conversation metrics, because the database has none.
+5. **Before and after.** A reschedule's `activity_log.details` stores `from_slot_id` and `to_slot_id`. `list_activity()` resolves both to dates and windows, so the timeline can show the change. Escalation events show the reason and priority they were created with.
+6. **What the dashboard never handles.** It never receives the API token: its factory replaces `api_token` with `None`. It never calls the API, and it never writes to the database.
 
 ```mermaid
 sequenceDiagram

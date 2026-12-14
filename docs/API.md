@@ -1,6 +1,6 @@
 # MoveLine AI Integration API
 
-Base URL (local): `http://127.0.0.1:5050`. Later it will be reached through an ngrok HTTPS URL.
+Base URL (local): `http://127.0.0.1:5050`. Bland reaches it at `https://YOUR-STATIC-DOMAIN.ngrok-free.dev` while ngrok runs (see [BLAND_TOOLS.md](BLAND_TOOLS.md)).
 
 ## Conventions
 

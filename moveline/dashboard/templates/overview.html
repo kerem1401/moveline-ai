@@ -1,119 +1,227 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, status_badge, priority_badge, bays, source_tag, empty %}
+{% from "_ui.html" import icon, status_badge, priority_badge, eligibility, source_tag, empty, meter, change, event_icon, esc_chip, summary_block %}
 {% block title %}Overview{% endblock %}
 {% block heading %}Overview{% endblock %}
-{% block description %}What needs attention today, and what changed recently.{% endblock %}
+{% block description %}{{ today_label }}. What needs review first, then capacity and the next pickups.{% endblock %}
 
 {% block content %}
-<section class="metrics" aria-label="Key figures">
-  {% set m = metrics %}
-  <a class="metric" href="{{ url_for('dash.reservations') }}">
-    <span class="metric__label">Reservations</span>
-    <span class="metric__value">{{ m.total_reservations }}</span>
-    <span class="metric__def">All bookings on file, any status</span>
+{% set m = metrics %}
+{% set next = upcoming[0] if upcoming else none %}
+<section class="stats" aria-label="Key figures">
+  <a class="stat{% if m.urgent_open_escalations %} metric--alert{% endif %}" href="{{ url_for('dash.escalations') }}">
+    <span class="stat__label">{{ icon("escalations", "icon icon--xs") }}Awaiting review</span>
+    <span class="stat__row">
+      <span class="stat__value">{{ m.open_escalations }}</span>
+      {% if m.urgent_open_escalations %}<span class="stat__chip stat__chip--urgent">{{ icon("urgent", "icon icon--xs") }}{{ m.urgent_open_escalations }} urgent</span>{% endif %}
+    </span>
+    <span class="stat__foot">{% if esc_counts.oldest_open %}Oldest recorded {{ esc_counts.oldest_open | ago }}{% else %}Nothing open{% endif %}</span>
   </a>
-  <a class="metric" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">
-    <span class="metric__label">Upcoming pickups</span>
-    <span class="metric__value">{{ m.upcoming_confirmed }}</span>
-    <span class="metric__def">Confirmed, pickup window still ahead</span>
+  <a class="stat" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">
+    <span class="stat__label">{{ icon("schedule", "icon icon--xs") }}Upcoming pickups</span>
+    <span class="stat__row"><span class="stat__value">{{ m.upcoming_confirmed }}</span><span class="stat__unit">confirmed</span></span>
+    <span class="stat__foot">{% if next %}Next {{ next.date_label }}, {{ next.window.split(" to ")[0] }} <span class="stat__ref">{{ next.booking_id }}</span>{% else %}None scheduled{% endif %}</span>
   </a>
-  <a class="metric" href="{{ url_for('dash.escalations') }}">
-    <span class="metric__label">Open escalations</span>
-    <span class="metric__value">{{ m.open_escalations }}</span>
-    <span class="metric__def">Recorded, awaiting staff review</span>
+  <a class="stat" href="{{ url_for('dash.schedule') }}">
+    <span class="stat__label">{{ icon("overview", "icon icon--xs") }}Booked, next 7 days</span>
+    <span class="stat__row"><span class="stat__value">{{ week.pct_booked }}%</span><span class="stat__unit">{{ week.booked }} of {{ week.capacity }} spots</span></span>
+    {{ meter(week.pct_booked, week.pct_booked ~ "% of spots booked") }}
+    <span class="stat__foot">{{ week.open }} spots still bookable</span>
   </a>
-  <a class="metric{% if m.urgent_open_escalations %} metric--alert{% endif %}" href="{{ url_for('dash.escalations', priority='urgent') }}">
-    <span class="metric__label">Urgent</span>
-    <span class="metric__value">{% if m.urgent_open_escalations %}{{ icon("urgent", "icon icon--md") }}{% endif %}{{ m.urgent_open_escalations }}</span>
-    <span class="metric__def">Open escalations marked urgent</span>
-  </a>
-  <a class="metric" href="{{ url_for('dash.activity', source='integration_api') }}">
-    <span class="metric__label">Reschedules</span>
-    <span class="metric__value">{{ m.reschedules_7d }}</span>
-    <span class="metric__def">Pickups moved in the last 7 days</span>
+  <a class="stat" href="{{ url_for('dash.activity', source='integration_api') }}">
+    <span class="stat__label">{{ icon("reschedule", "icon icon--xs") }}Reschedules, 7 days</span>
+    <span class="stat__row"><span class="stat__value">{{ m.reschedules_7d }}</span><span class="stat__unit">pickups moved</span></span>
+    <span class="stat__foot">{% if last_reschedule_at %}Last one {{ last_reschedule_at | ago }}{% else %}None recorded{% endif %}</span>
   </a>
 </section>
 
-<section class="panel">
-  <header class="panel__head">
-    <h2>Next 7 days</h2>
-    <a class="link" href="{{ url_for('dash.schedule') }}">Open pickup schedule</a>
-  </header>
-  {% with compact=True %}{% include "_board.html" %}{% endwith %}
-</section>
+<div class="grid">
+  <section class="card grid__wide" aria-labelledby="att-h">
+    <header class="card__head">
+      <div>
+        <h2 id="att-h">Needs attention <span class="card__count">{{ esc_counts.open }}</span></h2>
+        <p class="card__sub">Open escalations, urgent first. Recorded for staff review only.</p>
+      </div>
+      <a class="link" href="{{ url_for('dash.escalations') }}">Open review queue</a>
+    </header>
+    {% if attention %}
+    <ul class="attn">
+      {% for e in attention %}
+      <li class="attn__item{% if e.priority == 'urgent' %} is-urgent{% endif %}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
+        <div class="attn__top">
+          {{ priority_badge(e.priority) }}
+          <span class="ref">{{ e.reference }}</span>
+          <span class="attn__reason">{{ e.reason_label }}</span>
+          <time class="attn__when" datetime="{{ e.created_at }}" title="Recorded {{ e.created_at | when }}">{{ e.created_at | ago }}</time>
+        </div>
+        <p class="attn__record">
+          <a class="id" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a>
+          <span class="attn__name">{{ e.customer_name }}</span>
+          <span class="attn__onfile">{{ icon("record", "icon icon--xs") }}On file {{ e.pickup_date_label }}, {{ e.pickup_window }}</span>
+          {{ eligibility(e.eligibility) }}
+        </p>
+        {{ summary_block(e, compact=True) }}
+        <a class="attn__go link" href="{{ url_for('dash.escalations') }}#{{ e.reference }}" aria-label="Review {{ e.reference }} in the queue">Review</a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    {{ empty("Nothing waiting for review", "Escalations recorded through the integration API appear here, urgent first.", "check") }}
+    {% endif %}
+  </section>
 
-<div class="cols">
-  <div class="cols__main">
-    <section class="panel">
-      <header class="panel__head">
-        <h2>Needs attention</h2>
-        <a class="link" href="{{ url_for('dash.escalations') }}">All escalations</a>
-      </header>
-      {% if attention %}
-      <ul class="queue">
-        {% for e in attention %}
-        <li class="queue__item{% if e.priority == 'urgent' %} is-urgent{% endif %}" data-key="esc-{{ e.reference }}" data-rev="{{ e.rev }}">
-          <div class="queue__top">
-            {{ priority_badge(e.priority) }}
-            <span class="queue__ref">{{ e.reference }}</span>
-            <a class="queue__booking" href="{{ url_for('dash.reservations', selected=e.booking_id) }}">{{ e.booking_id }}</a>
-            <span class="queue__when" title="{{ e.created_at | when }}">{{ e.created_at | ago }}</span>
-          </div>
-          <p class="queue__reason">{{ e.reason_label }} <span class="muted">for {{ e.customer_name }}</span></p>
-          <p class="queue__summary">{{ e.summary }}</p>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      {{ empty("Nothing waiting for review", "Escalations recorded by Alex through the integration API will appear here.") }}
-      {% endif %}
-    </section>
-
-    <section class="panel">
-      <header class="panel__head">
-        <h2>Next confirmed pickups</h2>
-        <a class="link" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">All reservations</a>
-      </header>
-      {% if upcoming %}
-      <table class="table table--compact">
-        <thead><tr><th scope="col">Booking</th><th scope="col">Customer</th><th scope="col">Pickup</th><th scope="col">Window</th></tr></thead>
-        <tbody>
-        {% for r in upcoming %}
-          <tr data-key="up-{{ r.booking_id }}" data-rev="{{ r.date }}{{ r.window }}">
-            <td><a class="id" href="{{ url_for('dash.reservations', selected=r.booking_id) }}">{{ r.booking_id }}</a></td>
-            <td>{{ r.customer_name }}</td>
-            <td class="num">{{ r.date_label }}</td>
-            <td class="num">{{ r.window }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      {{ empty("No upcoming pickups", "There are no confirmed reservations with a pickup still ahead.") }}
-      {% endif %}
-    </section>
-  </div>
-
-  <section class="panel cols__side">
-    <header class="panel__head">
-      <h2>Recent changes</h2>
+  <section class="card grid__side" aria-labelledby="chg-h">
+    <header class="card__head">
+      <div><h2 id="chg-h">Recent changes</h2><p class="card__sub">Writes through the integration API</p></div>
       <a class="link" href="{{ url_for('dash.activity') }}">Activity log</a>
     </header>
     {% if activity %}
-    <ol class="feed">
+    <ol class="events events--compact">
       {% for a in activity %}
-      <li class="feed__item feed__item--{{ a.kind }}" data-key="act-{{ a.id }}" data-rev="{{ a.id }}">
-        <span class="feed__dot" aria-hidden="true"></span>
-        <div>
-          <p class="feed__title">{{ a.title }}</p>
-          <p class="feed__body">{{ a.body }}</p>
-          <p class="feed__meta"><time datetime="{{ a.occurred_at }}" title="{{ a.occurred_at | when }}">{{ a.occurred_at | ago }}</time>{{ source_tag(a.source_label, a.actor) }}</p>
+      <li class="event event--{{ a.kind }}" data-key="act-{{ a.id }}" data-rev="{{ a.id }}">
+        {{ event_icon(a.kind) }}
+        <div class="event__main">
+          <p class="event__title">{{ a.title }}</p>
+          {% if a.kind == "escalation" %}
+          <p class="event__body">{{ a.reason_label }}, {{ a.priority }} priority</p>
+          {% else %}
+          {{ change(a, compact=True) }}
+          {% endif %}
+          <p class="event__meta"><time datetime="{{ a.occurred_at }}" title="{{ a.occurred_at | when }}">{{ a.occurred_at | ago }}</time></p>
         </div>
       </li>
       {% endfor %}
     </ol>
     {% else %}
-    {{ empty("No changes yet", "Reschedules and escalations made through the integration API show up here within seconds. Demo seed records are listed in the activity log.") }}
+    {{ empty("No changes yet", "Reschedules and escalations made through the integration API show up here within seconds.", "activity") }}
+    {% endif %}
+  </section>
+
+  <section class="card grid__wide" aria-labelledby="cap-h">
+    <header class="card__head">
+      <div>
+        <h2 id="cap-h">Pickup capacity, next 14 days</h2>
+        <p class="card__sub">{{ capacity.totals.booked }} of {{ capacity.totals.capacity }} spots booked, {{ capacity.totals.open }} still bookable</p>
+      </div>
+      <a class="link" href="{{ url_for('dash.schedule') }}">Open schedule</a>
+    </header>
+    {% if chart.cols and capacity.totals.capacity %}
+    <ul class="key" aria-label="Legend">
+      <li><span class="key__sw key__sw--booked"></span>Booked</li>
+      <li><span class="key__sw key__sw--open"></span>Bookable</li>
+      <li><span class="key__sw key__sw--closed"></span>Closed to changes</li>
+    </ul>
+    <div class="chart-scroll">
+    <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="group" data-chart
+         aria-label="Pickup spots per day for the next 14 days. Use the arrow keys to move between days, or open the table below.">
+      <defs>
+        <pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="5" height="5" class="hatch__bg"/><line x1="0" y1="0" x2="0" y2="5" class="hatch__line"/>
+        </pattern>
+      </defs>
+      {% for t in chart.ticks %}
+      <line class="chart__grid{% if t.value == 0 %} chart__base{% endif %}" x1="{{ chart.plot_left }}" x2="{{ chart.plot_right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+      <text class="chart__tick" x="{{ chart.plot_left - 10 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.value }}</text>
+      {% endfor %}
+      <line class="chart__rule" x1="{{ chart.plot_left }}" x2="{{ chart.plot_right }}" y1="{{ chart.value_rule_y }}" y2="{{ chart.value_rule_y }}"/>
+      <text class="chart__rowlabel" x="{{ chart.plot_left - 10 }}" y="{{ chart.value_y }}" text-anchor="end">Booked</text>
+      {% for c in chart.cols %}
+      <g class="chart__col{% if c.is_today %} is-today{% endif %}" tabindex="{{ 0 if loop.first else -1 }}" data-tip
+         data-tip-title="{{ c.weekday }}, {{ c.day_label }}{% if c.is_today %} (today){% endif %}"
+         data-tip-rows="Booked|{{ c.booked }} of {{ c.capacity }} ({{ c.pct_booked }}%);Bookable|{{ c.open }};Closed to changes|{{ c.closed }}"
+         aria-label="{{ c.weekday }}, {{ c.day_label }}: {{ c.booked }} of {{ c.capacity }} spots booked, {{ c.open }} bookable, {{ c.closed }} closed to changes">
+        <rect class="chart__hit" x="{{ c.hit_x }}" y="{{ chart.plot_top }}" width="{{ c.hit_w }}" height="{{ chart.height - chart.plot_top }}"/>
+        {% for s in c.segments %}<path class="chart__seg chart__seg--{{ s.kind }}" d="{{ s.d }}"/>{% endfor %}
+        <text class="chart__label" x="{{ c.cx }}" y="{{ chart.label_y }}" text-anchor="middle">{{ c.weekday }}</text>
+        <text class="chart__sublabel" x="{{ c.cx }}" y="{{ chart.sublabel_y }}" text-anchor="middle">{{ c.date[8:] | int }}</text>
+        <text class="chart__value{% if not c.booked %} is-zero{% endif %}" x="{{ c.cx }}" y="{{ chart.value_y }}" text-anchor="middle">{{ c.booked }}</text>
+      </g>
+      {% endfor %}
+    </svg>
+    </div>
+    <details class="tableview" id="cap-table">
+      <summary>View as table</summary>
+      <div class="table-scroll">
+      <table class="table table--compact">
+        <thead><tr><th scope="col">Date</th><th scope="col" class="r">Booked</th><th scope="col" class="r">Bookable</th><th scope="col" class="r">Closed to changes</th><th scope="col" class="r">Capacity</th></tr></thead>
+        <tbody>
+        {% for d in capacity.days %}
+          <tr><td>{{ d.weekday }}, {{ d.day_label }}{% if d.is_today %} <span class="muted">(today)</span>{% endif %}</td>
+              <td class="num r">{{ d.booked }}</td><td class="num r">{{ d.open }}</td><td class="num r">{{ d.closed }}</td><td class="num r">{{ d.capacity }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </details>
+    {% else %}
+    {{ empty("No pickup windows published", "Run python manage.py seed to publish demo windows.", "calendar") }}
+    {% endif %}
+  </section>
+
+  <section class="card grid__side" aria-labelledby="mix-h">
+    <header class="card__head">
+      <div>
+        <h2 id="mix-h">Reservations by status</h2>
+        <p class="card__sub">{{ m.total_reservations }} on file</p>
+      </div>
+      <a class="link" href="{{ url_for('dash.reservations') }}">All reservations</a>
+    </header>
+    {% set total = m.total_reservations %}
+    {% if total %}
+    <div class="segbar" role="img" aria-label="{% for st, n in status_counts.items() %}{{ n }} {{ st | humanize | lower }}{{ ", " if not loop.last }}{% endfor %}">
+      {% for st, n in status_counts.items() if n %}<span class="segbar__part segbar__part--{{ st }} pct-{{ (n * 100 / total) | round | int }}"></span>{% endfor %}
+    </div>
+    <ul class="mix">
+      {% for st, n in status_counts.items() %}
+      <li><a class="mix__row" href="{{ url_for('dash.reservations', status=st) }}">
+        <span class="mix__sw mix__sw--{{ st }}" aria-hidden="true"></span>
+        <span class="mix__name">{{ st | humanize }}</span>
+        <span class="mix__n">{{ n }}</span>
+        <span class="mix__pct">{{ (n * 100 / total) | round | int }}%</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    <h3 class="subhead">Automatic rescheduling right now</h3>
+    <ul class="mix">
+      <li><a class="mix__row" href="{{ url_for('dash.reservations', eligibility='eligible') }}">
+        <span class="mix__icon elig--yes" aria-hidden="true">{{ icon("check", "icon icon--xs") }}</span>
+        <span class="mix__name">Can reschedule</span><span class="mix__n">{{ elig_counts.eligible }}</span><span class="mix__pct"></span></a></li>
+      <li><a class="mix__row" href="{{ url_for('dash.reservations', eligibility='not_eligible', status='confirmed') }}">
+        <span class="mix__icon elig--no" aria-hidden="true">{{ icon("lock", "icon icon--xs") }}</span>
+        <span class="mix__name">Confirmed, inside {{ cutoff_hours }}h cutoff</span><span class="mix__n">{{ elig_counts.inside_cutoff }}</span><span class="mix__pct"></span></a></li>
+      <li><span class="mix__row">
+        <span class="mix__icon elig--no" aria-hidden="true">{{ icon("lock", "icon icon--xs") }}</span>
+        <span class="mix__name">Not confirmed</span><span class="mix__n">{{ elig_counts.not_confirmed }}</span><span class="mix__pct"></span></span></li>
+    </ul>
+    {% else %}
+    {{ empty("No reservations yet", "Seed the demo data to see the status mix.") }}
+    {% endif %}
+  </section>
+
+  <section class="card card--flush grid__full" aria-labelledby="up-h">
+    <header class="card__head card__head--pad">
+      <div><h2 id="up-h">Next confirmed pickups</h2><p class="card__sub">Soonest first, with rescheduling status and open escalations</p></div>
+      <a class="link" href="{{ url_for('dash.reservations', status='confirmed', sort='pickup') }}">All confirmed</a>
+    </header>
+    {% if upcoming %}
+    <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th scope="col">Pickup</th><th scope="col">Window</th><th scope="col">Booking</th><th scope="col">Customer</th><th scope="col">Rescheduling</th><th scope="col">Escalation</th></tr></thead>
+      <tbody>
+      {% for r in upcoming %}
+        <tr data-key="up-{{ r.booking_id }}" data-rev="{{ r.date }}{{ r.window }}{{ r.open_escalations }}">
+          <td class="nowrap"><span class="cell-main">{{ r.date_label }}</span><span class="cell-sub">{{ r.starts_in }}</span></td>
+          <td class="num nowrap">{{ r.window }}</td>
+          <td><a class="id" href="{{ url_for('dash.reservations', selected=r.booking_id) }}">{{ r.booking_id }}</a></td>
+          <td class="nowrap"><span class="cell-main">{{ r.customer_name }}</span><span class="cell-sub">{{ r.service_label }}</span></td>
+          <td>{{ eligibility(r.eligibility) }}</td>
+          <td>{{ esc_chip(r) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    {{ empty("No upcoming pickups", "There are no confirmed reservations with a pickup still ahead.", "calendar") }}
     {% endif %}
   </section>
 </div>

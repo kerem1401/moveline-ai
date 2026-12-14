@@ -1,12 +1,10 @@
 {% extends "base.html" %}
+{% from "_ui.html" import empty %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block content %}
-<section class="panel">
-  <div class="empty">
-    <p class="empty__title">{{ title }}</p>
-    <p class="empty__text">{{ message }}</p>
-    <p><a class="link" href="{{ url_for('dash.overview') }}">Go to the overview</a></p>
-  </div>
+<section class="card">
+  {{ empty(title, message, "search") }}
+  <p class="empty__action"><a class="btn" href="{{ url_for('dash.overview') }}">Go to the overview</a></p>
 </section>
 {% endblock %}

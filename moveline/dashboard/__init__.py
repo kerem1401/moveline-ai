@@ -17,6 +17,12 @@ from moveline.dashboard import queries
 
 log = logging.getLogger("moveline.dashboard")
 
+# Static assets live under static/<ASSET_VERSION>/. A running dashboard keeps its
+# compiled templates in memory but reads static files from disk on every
+# request, so a visual release ships under a new folder: a process still on
+# the old templates keeps loading the old assets until it is restarted.
+ASSET_VERSION = "v3"
+
 
 def create_dashboard_app(settings: Settings | None = None) -> Flask:
     settings = settings or load_settings()
@@ -58,8 +64,11 @@ def create_dashboard_app(settings: Settings | None = None) -> Flask:
     @app.context_processor
     def shell_context():
         conn = g.get("db")
+        counts = queries.escalation_counts(conn) if conn else {"open": 0, "urgent": 0}
         return {
-            "nav_open_escalations": queries.open_escalation_count(conn) if conn else 0,
+            "asset_version": ASSET_VERSION,
+            "nav_open_escalations": counts["open"],
+            "nav_urgent_escalations": counts["urgent"],
             "business_tz": settings.timezone_name,
             "rendered_at": settings.now().astimezone(settings.tz),
         }

@@ -1,95 +1,98 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, status_badge, eligibility, empty %}
+{% from "_ui.html" import icon, status_badge, eligibility, empty, esc_chip %}
 {% block title %}Reservations{% endblock %}
 {% block heading %}Reservations{% endblock %}
-{% block description %}Search by booking ID or customer name. Select a row to see its history.{% endblock %}
+{% block description %}Search by booking ID or customer name. Select a row to see the pickup, escalations and history.{% endblock %}
 
 {% block toolbar %}
 <form class="toolbar" method="get" action="{{ url_for('dash.reservations') }}" role="search" data-filter-form>
   <label class="search">
     <span class="sr-only">Search reservations</span>
     {{ icon("search", "icon icon--sm") }}
-    <input type="search" name="q" value="{{ filters.q }}" placeholder="ML-1001 or Maya Chen" autocomplete="off" maxlength="60">
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Search ML-1001 or Maya Chen" autocomplete="off" maxlength="60" data-search>
+    <kbd class="search__kbd" title="Press / to search">/</kbd>
   </label>
-  <label class="field">
-    <span class="field__label">Status</span>
-    <select name="status">
-      <option value="">All</option>
-      {% for s in statuses %}<option value="{{ s }}"{% if filters.status == s %} selected{% endif %}>{{ s | humanize }}</option>{% endfor %}
-    </select>
-  </label>
-  <label class="field">
-    <span class="field__label">Rescheduling</span>
-    <select name="eligibility">
-      <option value="">Any</option>
-      <option value="eligible"{% if filters.eligibility == "eligible" %} selected{% endif %}>Can reschedule</option>
-      <option value="not_eligible"{% if filters.eligibility == "not_eligible" %} selected{% endif %}>Locked</option>
-    </select>
-  </label>
-  <label class="field">
-    <span class="field__label">Sort</span>
-    <select name="sort">
-      <option value="booking"{% if filters.sort == "booking" %} selected{% endif %}>Booking ID</option>
-      <option value="pickup"{% if filters.sort == "pickup" %} selected{% endif %}>Pickup date</option>
-    </select>
-  </label>
-  <label class="check">
-    <input type="checkbox" name="escalation" value="open"{% if filters.escalation == "open" %} checked{% endif %}>
-    <span>Open escalation</span>
-  </label>
+
+  <fieldset class="seg">
+    <legend class="sr-only">Status</legend>
+    {% set total = status_counts.values() | sum %}
+    <label class="seg__opt"><input type="radio" name="status" value=""{% if not filters.status %} checked{% endif %}><span>All <span class="seg__n" id="count-all" data-live>{{ total }}</span></span></label>
+    {% for s in statuses %}
+    <label class="seg__opt"><input type="radio" name="status" value="{{ s }}"{% if filters.status == s %} checked{% endif %}><span>{{ s | humanize }} <span class="seg__n" id="count-{{ s }}" data-live>{{ status_counts[s] }}</span></span></label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="toolbar__group">
+    <label class="select">
+      <span class="sr-only">Rescheduling</span>
+      <select name="eligibility">
+        <option value="">Any rescheduling</option>
+        <option value="eligible"{% if filters.eligibility == "eligible" %} selected{% endif %}>Can reschedule</option>
+        <option value="not_eligible"{% if filters.eligibility == "not_eligible" %} selected{% endif %}>Locked or inside cutoff</option>
+      </select>
+    </label>
+    <label class="select">
+      <span class="sr-only">Sort</span>
+      <select name="sort">
+        <option value="booking"{% if filters.sort == "booking" %} selected{% endif %}>Sort by booking ID</option>
+        <option value="pickup"{% if filters.sort == "pickup" %} selected{% endif %}>Sort by pickup date</option>
+      </select>
+    </label>
+    <label class="chip-check">
+      <input type="checkbox" name="escalation" value="open"{% if filters.escalation == "open" %} checked{% endif %}>
+      <span>{{ icon("flag", "icon icon--xs") }}Open escalation</span>
+    </label>
+  </div>
   {% if selected %}<input type="hidden" name="selected" value="{{ selected.booking_id }}" data-selected-input>{% endif %}
-  <button class="btn btn--quiet js-hide" type="submit">Apply</button>
+  <button class="btn js-hide" type="submit">Apply</button>
   {% if keep %}<a class="link toolbar__clear" href="{{ url_for('dash.reservations') }}">Clear filters</a>{% endif %}
 </form>
 {% endblock %}
 
 {% block content %}
 <div class="split{% if selected or selected_missing %} has-detail{% endif %}">
-  <section class="panel panel--flush" aria-label="Reservation list">
+  <section class="card card--flush" aria-label="Reservation list">
     <p class="table-meta">{{ rows | length }} {{ "reservation" if rows | length == 1 else "reservations" }}{% if keep %} match these filters{% endif %}</p>
     {% if rows %}
     <div class="table-scroll">
-    <table class="table" data-row-links>
+    <table class="table table--rows" data-row-links>
       <thead>
         <tr>
           <th scope="col">Booking</th>
           <th scope="col">Customer</th>
           <th scope="col">Pickup</th>
           <th scope="col">Status</th>
-          <th scope="col">Rescheduling</th>
-          <th scope="col"><span class="sr-only">Open escalation</span></th>
+          <th scope="col">Escalation</th>
         </tr>
       </thead>
       <tbody>
       {% for r in rows %}
         <tr class="{% if selected and selected.booking_id == r.booking_id %}is-selected{% endif %}{% if r.status == 'cancelled' %} is-muted{% endif %}"
-            data-key="res-{{ r.booking_id }}" data-rev="{{ r.rev }}">
+            data-key="res-{{ r.booking_id }}" data-rev="{{ r.rev }}{{ r.open_escalations }}">
           <td><a class="id" href="{{ url_for('dash.reservations', selected=r.booking_id, **keep) }}"
                  {% if selected and selected.booking_id == r.booking_id %}aria-current="true"{% endif %}>{{ r.booking_id }}</a></td>
-          <td class="nowrap">{{ r.customer_name }}</td>
-          <td class="num"><span class="stack"><span>{{ r.date_label }}</span><span class="muted">{{ r.window }}</span></span></td>
-          <td>{{ status_badge(r.status) }}</td>
-          <td>{{ eligibility(r.eligibility) }}</td>
-          <td class="cell-flag">{% if r.open_escalations %}<span class="flag" title="Open escalation">{{ icon("escalations", "icon icon--xs") }}<span class="sr-only">Open escalation</span></span>{% endif %}</td>
+          <td class="nowrap"><span class="cell-main cell-main--strong">{{ r.customer_name }}</span><span class="cell-sub">{{ r.service_label }}</span></td>
+          <td class="num nowrap"><span class="cell-main">{{ r.date_label }}</span><span class="cell-sub">{{ r.window }}</span></td>
+          <td class="cell-stack">{{ status_badge(r.status) }}{{ eligibility(r.eligibility) }}</td>
+          <td>{{ esc_chip(r) }}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
     </div>
     {% else %}
-    {{ empty("No reservations match", "Try a booking ID like ML-1001, a customer name, or clear the filters.") }}
+    {{ empty("No reservations match", "Try a booking ID like ML-1001 or a customer name, or clear the filters.", "search") }}
     {% endif %}
   </section>
 
   {% if selected %}
-  <aside class="panel detail" aria-label="Reservation {{ selected.booking_id }}" data-detail>
-    <a class="detail__close" href="{{ url_for('dash.reservations', **keep) }}" aria-label="Close details">{{ icon("close", "icon icon--sm") }}</a>
-    {% with r = selected %}{% include "_reservation_detail.html" %}{% endwith %}
+  <aside class="card detail" aria-label="Reservation {{ selected.booking_id }}" data-detail id="detail-panel" tabindex="-1">
+    {% with r = selected, close_href = url_for('dash.reservations', **keep) %}{% include "_reservation_detail.html" %}{% endwith %}
   </aside>
   {% elif selected_missing %}
-  <aside class="panel detail" data-detail>
-    <a class="detail__close" href="{{ url_for('dash.reservations', **keep) }}" aria-label="Close details">{{ icon("close", "icon icon--sm") }}</a>
-    {{ empty("Reservation not found", "That booking ID does not exist. Booking IDs look like ML-1001.") }}
+  <aside class="card detail" data-detail>
+    <a class="detail__close btn btn--icon" href="{{ url_for('dash.reservations', **keep) }}" aria-label="Close details">{{ icon("close", "icon icon--sm") }}</a>
+    {{ empty("Reservation not found", "That booking ID does not exist. Booking IDs look like ML-1001.", "search") }}
   </aside>
   {% endif %}
 </div>

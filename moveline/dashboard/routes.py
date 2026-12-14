@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, abort, current_app, g, render_template, request
 
-from moveline.dashboard import queries
+from moveline.dashboard import charts, queries
 from moveline.errors import ServiceError
 from moveline.validation import normalize_booking_id
 
@@ -24,14 +24,24 @@ def _arg(name: str, allowed: tuple[str, ...], default: str = "") -> str:
 def overview():
     s = _settings()
     today = s.now().astimezone(s.tz).date()
+    capacity = queries.capacity_summary(queries.schedule(g.db, s, today, days=14))
+    week = queries.capacity_summary(queries.schedule(g.db, s, today, days=7))
     return render_template(
         "overview.html",
         page="overview",
         metrics=queries.overview_metrics(g.db, s),
+        esc_counts=queries.escalation_counts(g.db),
+        status_counts=queries.status_counts(g.db),
+        elig_counts=queries.eligibility_counts(g.db, s),
+        cutoff_hours=s.reschedule_cutoff_hours,
+        capacity=capacity,
+        week=week["totals"],
+        chart=charts.capacity_columns(capacity["days"]),
         attention=queries.list_escalations(g.db, s, status="open", limit=5),
         upcoming=queries.upcoming_pickups(g.db, s),
-        activity=queries.list_activity(g.db, s, exclude_seed=True, limit=8),
-        board=queries.schedule(g.db, s, today, days=7),
+        activity=queries.list_activity(g.db, s, exclude_seed=True, limit=6),
+        last_reschedule_at=queries.latest_activity_at(g.db, "reservation.rescheduled"),
+        today_label=f"{today.strftime('%A, %B')} {today.day}",
     )
 
 
@@ -58,7 +68,7 @@ def reservations():
     return render_template(
         "reservations.html", page="reservations", rows=rows, filters=filters, keep=keep,
         selected=selected, selected_missing=bool(request.args.get("selected")) and selected is None,
-        statuses=queries.RESERVATION_STATUSES,
+        statuses=queries.RESERVATION_STATUSES, status_counts=queries.status_counts(g.db),
     )
 
 
@@ -82,9 +92,11 @@ def schedule():
     except ValueError:
         start = today
     start = max(min(start, today + timedelta(days=60)), today - timedelta(days=14))
+    board = queries.schedule(g.db, s, start, days=14)
     return render_template(
         "schedule.html", page="schedule",
-        board=queries.schedule(g.db, s, start, days=14),
+        board=board, capacity=queries.capacity_summary(board),
+        today_start=today.isoformat(),
         prev_start=(start - timedelta(days=7)).isoformat(),
         next_start=(start + timedelta(days=7)).isoformat(),
         is_current=start == today,
@@ -97,6 +109,7 @@ def escalations():
     priority = _arg("priority", ("urgent", "high", "normal", "low"))
     return render_template(
         "escalations.html", page="escalations", status=status, priority=priority,
+        counts=queries.escalation_counts(g.db),
         rows=queries.list_escalations(g.db, _settings(), status=status, priority=priority),
     )
 
@@ -104,7 +117,11 @@ def escalations():
 @bp.get("/activity")
 def activity():
     source = _arg("source", tuple(queries.SOURCES))
+    rows = queries.list_activity(g.db, _settings(), source=source)
     return render_template(
         "activity.html", page="activity", source=source, sources=queries.SOURCES,
-        rows=queries.list_activity(g.db, _settings(), source=source),
+        source_counts=queries.activity_source_counts(g.db),
+        rows=rows,
+        groups=[{**grp, "entries": queries.collapse_seed_runs(grp["events"])}
+                for grp in queries.group_by_day(rows)],
     )
