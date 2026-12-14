@@ -46,7 +46,7 @@ Then open http://127.0.0.1:5051 in the browser. That's the dashboard, local only
 3. Test on a separate port against a snapshot copy of the database.
 4. Restart the dashboard to activate.
 
-**Rolling back:** v2 and v3 aren't committed yet. Once they're committed, `git revert` or `git checkout <commit> -- moveline/dashboard` restores an earlier dashboard, followed by a dashboard restart.
+**Rolling back:** v1 is in commit `3909a23` ("Implement MoveLine operations dashboard"). v2 was never committed on its own: v2 and v3 landed together in `b898b90` ("Complete MoveLine dashboard and project documentation"), so the only earlier dashboard Git can restore is v1. To go back to it on a branch, run `git switch -c dashboard-v1` and then `git checkout 3909a23 -- moveline/dashboard tests/test_dashboard.py`. Then delete `moveline/dashboard/static/v3/` and `moveline/dashboard/charts.py`, which v1 doesn't have and `checkout` leaves behind. Run the tests, then restart the dashboard.
 
 ## Terminology
 
